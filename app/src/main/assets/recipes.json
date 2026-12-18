@@ -57,10 +57,15 @@
         ]
       },
       "apk": {
-        "repo": "BelmanteGu/CelesteAndroid",
+        "repo": "santigt11/CelesteAndroid",
         "tag": "latest",
         "assetPattern": "^CelesteAndroid-.*\\.apk$",
         "packageName": "org.celesteandroid.celeste"
+      },
+      "saves": {
+        "cloud": "%GameInstall%Saves/",
+        "target": "Android/media/org.celesteandroid.celeste/Celeste/Saves",
+        "upload": true
       },
       "data": {
         "mode": "stage",
@@ -79,7 +84,7 @@
           "_CommonRedist/**"
         ]
       },
-      "notes": "Uses the FNA build (a Steam beta branch). PortHub builds CelesteAndroid with your game inside on this device; it imports the game the first time it opens. Afterwards, Free up space on this page removes the copy inside the app (about 1 GB). Replaces an existing CelesteAndroid install from its own release (back up its saves first). Saves stay in the app; Steam Cloud saves can be brought in with Import PC saves. arm64, Android 8+.",
+      "notes": "Uses the FNA build (a Steam beta branch). PortHub builds CelesteAndroid with your game inside on this device; it imports the game the first time it opens. Afterwards, Free up space on this page removes the copy inside the app (about 1 GB). Replaces an existing CelesteAndroid install from its own release (back up its saves first). Saves are stored in Android/media/org.celesteandroid.celeste/Celeste/Saves, so PortHub can sync them with Steam Cloud (Sync now on the game page, both ways). arm64, Android 8+.",
       "primary": true
     },
     {
