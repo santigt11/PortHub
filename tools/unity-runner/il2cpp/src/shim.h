@@ -99,6 +99,8 @@ char* w2u(const WCHAR16* s, long n);              // malloc'd UTF-8
 size_t u2w(const char* s, WCHAR16* out, size_t cap);   // returns chars written (no NUL)
 WCHAR16* u2w_dup(const char* s);
 char* map_path(const WCHAR16* wpath);              // Windows path -> Android path (malloc'd)
+/** Redirects Windows paths under win_prefix (e.g. C:\Users\Player\AppData\Local\KeepDriving) to real_dir. */
+void shim_set_redirect(const char* win_prefix, const char* real_dir);
 
 // tables
 extern bx_import_t shim_core_table[], shim_misc_table[], shim_seh_table[], shim_extra_table[];

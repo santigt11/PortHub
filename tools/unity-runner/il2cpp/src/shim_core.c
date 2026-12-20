@@ -149,13 +149,22 @@ void shim_thread_attach(int is_main)
     if (is_main) { bx_main_stack(&lo, &hi); shim_note_stack(lo, hi); }
     else
     {
-        pthread_mutex_lock(&hlock);
-        if (n_spare) spare = spare_stack[--n_spare];
-        pthread_mutex_unlock(&hlock);
-        lo = spare;
-        bx_thread_setup(ATTACH_STACK, &lo, &hi);
-        if (lo && lo != spare) shim_note_stack(lo, hi);
-        th->attach_stack = lo;
+        void *nlo = NULL, *nhi = NULL;
+        if (bx_thread_setup_native(ATTACH_STACK, &lo, &hi, &nlo, &nhi) && nlo)
+        {
+            shim_note_stack(nlo, nhi);
+            lo = nlo; hi = nhi;       // the TEB covers the whole native stack, x64 stack included
+        }
+        else
+        {
+            pthread_mutex_lock(&hlock);
+            if (n_spare) spare = spare_stack[--n_spare];
+            pthread_mutex_unlock(&hlock);
+            lo = spare;
+            bx_thread_setup(ATTACH_STACK, &lo, &hi);
+            if (lo && lo != spare) shim_note_stack(lo, hi);
+            th->attach_stack = lo;
+        }
     }
     make_teb(th, lo, hi);
 }

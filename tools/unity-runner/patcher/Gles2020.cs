@@ -171,6 +171,7 @@ static partial class Gles3
                     glsl = FixShadowCaster(glsl);
                     glsl = MatchInterpolation(glsl);
                     if (name == COLLECTOR) glsl = FixShadowCollector(glsl);
+                    glsl = FixGrabUv(glsl);
                     using var refl = JsonDocument.Parse(File.ReadAllBytes(pre + ".json"));
                     var prm = GlesParams(refl.RootElement, Encoding.UTF8.GetString(glsl))[4..];   // without the 2021 version word
                     var vp = ParseProg2020(e4[c.Key.Item1]);

@@ -6,11 +6,19 @@ import android.content.Intent;
 import android.content.pm.PackageManager;
 import android.content.res.Configuration;
 import android.os.Bundle;
+import android.os.SystemClock;
+import android.util.Log;
+import android.view.Display;
 import android.view.InputDevice;
 import android.view.InputEvent;
 import android.view.KeyEvent;
 import android.view.MotionEvent;
+import android.view.Surface;
+import android.view.SurfaceView;
+import android.view.View;
+import android.view.ViewGroup;
 import android.view.Window;
+import android.view.WindowManager;
 import android.widget.TextView;
 
 import java.io.BufferedReader;
@@ -25,6 +33,7 @@ import com.unity3d.player.UnityPlayer;
 
 import dev.porthub.bridge.BridgeProvider;
 import dev.porthub.bridge.Starts;
+import dev.porthub.touch.TouchOverlay;
 
 /**
  * PortHub's activity for a game run on Unity's Android player. It hosts Unity's UnityPlayer view and passes it the
@@ -49,12 +58,109 @@ public class GameActivity extends Activity {
     /** Unity 2023's player (UnityPlayerForActivityOrService), or null; [view] is its frame layout. */
     private Object player23;
     private android.view.View view;
+    /** The activity the game's frame-rate setting asks; the game calls setPreferredFrameRate from its own thread. */
+    private static GameActivity current;
+    private float preferredFrameRate = -1f;
+    /** PortHub's on-screen gamepad, only when PortHub built this game's app with it. */
+    private TouchOverlay touch;
+    private boolean touchSuspended, touchDown;
+    private long touchDownTime, padDownTime;
+    private float touchX, touchY;
+    private int padButtons;
+    private final float[] padAxes = new float[6];
+    private static final int VIRTUAL_PAD = 0x5048;
+    private static final int PAD_SOURCE = InputDevice.SOURCE_JOYSTICK | InputDevice.SOURCE_GAMEPAD;
 
     @Override protected void onCreate(Bundle state) {
+        current = this;
         requestWindowFeature(Window.FEATURE_NO_TITLE);
         super.onCreate(state);
+        if (android.os.Build.VERSION.SDK_INT >= 28) {
+            getWindow().getAttributes().layoutInDisplayCutoutMode =
+                    android.view.WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES;
+        }
         if (granted()) startPlayer();
         else requestPermissions(STORAGE, REQUEST_STORAGE);
+    }
+
+    /**
+     * Asks for a display refresh rate suited to a target frame rate in frames per second.
+     * 0 (or less) lets the system decide. Called from Unity's main thread; the window and its
+     * surface are updated on the UI thread.
+     */
+    public static void setPreferredFrameRate(float fps) {
+        final GameActivity a = current;
+        if (a == null || !Float.isFinite(fps) || fps < 0f) return;
+        a.runOnUiThread(() -> a.applyPreferredFrameRate(fps));
+    }
+
+    private void applyPreferredFrameRate(float fps) {
+        preferredFrameRate = fps;
+        float hz = preferredRefreshRateFor(fps);
+        boolean surfaceSet = false;
+        try {
+            if (hz > 0f && android.os.Build.VERSION.SDK_INT >= 30) {
+                Surface s = findGameSurface(getWindow().getDecorView());
+                if (s != null && s.isValid()) try {
+                    if (android.os.Build.VERSION.SDK_INT >= 31) {
+                        s.setFrameRate(hz, Surface.FRAME_RATE_COMPATIBILITY_DEFAULT,
+                                Surface.CHANGE_FRAME_RATE_ONLY_IF_SEAMLESS);
+                    } else {
+                        s.setFrameRate(hz, Surface.FRAME_RATE_COMPATIBILITY_DEFAULT);
+                    }
+                    surfaceSet = true;
+                } catch (RuntimeException e) {
+                    Log.w("PortHub", "Surface.setFrameRate failed", e);
+                }
+            }
+            WindowManager.LayoutParams lp = getWindow().getAttributes();
+            lp.preferredRefreshRate = hz;
+            getWindow().setAttributes(lp);
+        } catch (RuntimeException e) {
+            Log.w("PortHub", "frame rate update failed", e);
+        }
+        Log.i("PortHub", "frame rate " + hz + (surfaceSet ? " (surface+window)" : " (window)") + " for " + fps + " fps");
+    }
+
+    /** Lowest display mode that serves the target (at least 60 Hz), else the panel's maximum. */
+    private float preferredRefreshRateFor(float fps) {
+        if (fps <= 0f) return 0f;
+        float want = Math.max(fps, 60f);
+        float best = 0f, max = 0f;
+        try {
+            Display display = android.os.Build.VERSION.SDK_INT >= 30
+                    ? getDisplay() : getWindowManager().getDefaultDisplay();
+            if (display != null) {
+                Display.Mode[] modes = display.getSupportedModes();
+                if (modes != null) for (Display.Mode mode : modes) {
+                    float rate = mode.getRefreshRate();
+                    if (!Float.isFinite(rate) || rate <= 0f) continue;
+                    if (rate > max) max = rate;
+                    // Tolerancia de 0,5 Hz: algunos paneles reportan 59,94 Hz para el modo nominal de 60 Hz.
+                    if (rate >= want - 0.5f && (best <= 0f || rate < best)) best = rate;
+                }
+            }
+        } catch (RuntimeException e) {
+            Log.w("PortHub", "display modes unavailable", e);
+        }
+        if (best > 0f) return best;
+        if (max > 0f) return max;
+        return want;
+    }
+
+    private static Surface findGameSurface(View view) {
+        if (view instanceof SurfaceView) {
+            Surface s = ((SurfaceView) view).getHolder().getSurface();
+            if (s != null && s.isValid()) return s;
+        }
+        if (view instanceof ViewGroup) {
+            ViewGroup group = (ViewGroup) view;
+            for (int i = 0; i < group.getChildCount(); i++) {
+                Surface s = findGameSurface(group.getChildAt(i));
+                if (s != null) return s;
+            }
+        }
+        return null;
     }
 
     @Override public void onRequestPermissionsResult(int code, String[] permissions, int[] results) {
@@ -100,7 +206,14 @@ public class GameActivity extends Activity {
         }
         // The player's settings in PortHub (BridgeProvider keeps them): the patched game reads these when it sets its display.
         // In safe mode it starts as if none were set.
-        boolean safe = Starts.begin(this).safe;
+        Starts start = Starts.begin(this);
+        boolean safe = start.safe;
+        // Solo cuando la receta declara drivers=on, hay un driver elegido y no es modo seguro se usa el proxy
+        // Vulkan local. Si la receta vuelve a GLES, un porthub_driver antiguo en filesDir se ignora.
+        // Prueba: driverLib=libvulkan_radeon.so carga un driver incluido en el APK desde nativeLibraryDir.
+        String driverLib = property("driverLib");
+        if ("on".equals(property("drivers")) && !safe && driverLib != null && !driverLib.isEmpty()) preloadVulkanFrom(getApplicationInfo().nativeLibraryDir, driverLib);
+        else if ("on".equals(property("drivers")) && !safe && start.driverDir != null) preloadVulkan(start);
         if (!safe) for (String name : BridgeProvider.SETTINGS) {
             int value = BridgeProvider.setting(this, name);
             if (value > 0) try { android.system.Os.setenv("PORTHUB_" + name.toUpperCase(java.util.Locale.ROOT), Integer.toString(value), true); } catch (Exception ignored) { }
@@ -121,6 +234,49 @@ public class GameActivity extends Activity {
         }
         setContentView(view);
         view.requestFocus();
+        if (touch == null && "on".equals(property("touch"))) {
+            touch = new TouchOverlay(this, BridgeProvider.property(this, "host"), new TouchOverlay.Backend() {
+                @Override public void pad(int b, float[] a) { onPad(b, a); }
+                @Override public void touch(float x, float y, boolean down) { onTouch(x, y, down); }
+                @Override public void suspend(boolean on) { onSuspend(on); }
+                @Override public void exit() { Starts.ok(GameActivity.this); finishAndRemoveTask(); }
+            });
+        }
+    }
+
+    /** Carga el proxy libvulkan.so de la app con RTLD_GLOBAL antes de que exista UnityPlayer. */
+    private void preloadVulkan(Starts start) {
+        try {
+            android.system.Os.setenv("PORTHUB_DRIVER_DIR", start.driverDir + "/", true);
+            android.system.Os.setenv("PORTHUB_DRIVER_LIB", start.driverLibrary, true);
+            android.system.Os.setenv("PORTHUB_DRIVER_HOOKS", getApplicationInfo().nativeLibraryDir, true);
+            android.system.Os.setenv("PORTHUB_DRIVER_USED", Starts.usedFile(this), true);
+            android.system.Os.setenv("PORTHUB_DRIVER_STATUS", Starts.statusFile(this), true);
+            System.loadLibrary("porthub_vkloader");
+            File proxy = new File(getApplicationInfo().nativeLibraryDir, "libvulkan.so");
+            boolean ok = nativePreloadVulkan(proxy.getAbsolutePath());
+            Log.i("PortHub", "Vulkan proxy preloaded: " + ok);
+        } catch (Throwable t) {
+            Log.w("PortHub", "Vulkan proxy not preloaded; the game uses Android's driver", t);
+        }
+    }
+    private static native boolean nativePreloadVulkan(String path);
+
+    /** Como preloadVulkan, pero con el driver en el directorio de librerías nativas del APK (pruebas). */
+    private void preloadVulkanFrom(String dir, String library) {
+        try {
+            android.system.Os.setenv("PORTHUB_DRIVER_DIR", dir + "/", true);
+            android.system.Os.setenv("PORTHUB_DRIVER_LIB", library, true);
+            android.system.Os.setenv("PORTHUB_DRIVER_HOOKS", dir, true);
+            android.system.Os.setenv("PORTHUB_DRIVER_USED", Starts.usedFile(this), true);
+            android.system.Os.setenv("PORTHUB_DRIVER_STATUS", Starts.statusFile(this), true);
+            System.loadLibrary("porthub_vkloader");
+            File proxy = new File(dir, "libvulkan.so");
+            boolean ok = nativePreloadVulkan(proxy.getAbsolutePath());
+            Log.i("PortHub", "Vulkan proxy preloaded for " + library + ": " + ok);
+        } catch (Throwable t) {
+            Log.w("PortHub", "Vulkan proxy not preloaded for " + library, t);
+        }
     }
 
     /** Unity 2023's player, built with a lifecycle listener that sends the app to the background when Unity unloads. */
@@ -294,6 +450,8 @@ public class GameActivity extends Activity {
     }
 
     @Override protected void onDestroy() {
+        if (current == this) current = null;
+        if (touch != null) touch.destroy();
         if (player23 != null) call23("destroy", new Class<?>[0]);
         else if (player != null) { if (modern) player.destroy(); else player.quit(); }
         super.onDestroy();
@@ -306,6 +464,7 @@ public class GameActivity extends Activity {
     private final Runnable started = () -> Starts.ok(this);
 
     @Override protected void onPause() {
+        if (touch != null) touch.pause();
         super.onPause(); resumed = false;
         getWindow().getDecorView().removeCallbacks(ran);
         getWindow().getDecorView().removeCallbacks(started);
@@ -314,6 +473,11 @@ public class GameActivity extends Activity {
     }
     @Override protected void onResume() {
         super.onResume(); resumed = true;
+        if (touch != null) touch.resume();
+        if (preferredFrameRate >= 0f) {
+            final float hz = preferredFrameRate;
+            getWindow().getDecorView().postDelayed(() -> applyPreferredFrameRate(hz), 500);
+        }
         if (player != null || player23 != null) {
             getWindow().getDecorView().postDelayed(ran, RAN_AFTER_MS);
             getWindow().getDecorView().postDelayed(started, STARTED_AFTER_MS);
@@ -344,6 +508,7 @@ public class GameActivity extends Activity {
 
     @Override public void onWindowFocusChanged(boolean focus) {
         super.onWindowFocusChanged(focus);
+        if (focus && touch != null) touch.show();
         if (player23 != null) call23("windowFocusChanged", new Class<?>[] { boolean.class }, focus);
         else if (player != null) player.windowFocusChanged(focus);
     }
@@ -389,4 +554,107 @@ public class GameActivity extends Activity {
         if (now != 0) dispatchKeyEvent(new KeyEvent(t, t, KeyEvent.ACTION_DOWN, now < 0 ? neg : pos, 0, 0, e.getDeviceId(), 0, 0, InputDevice.SOURCE_GAMEPAD));
     }
     @Override public boolean onGenericMotionEvent(MotionEvent e) { return player23 != null ? view.onGenericMotionEvent(e) : modern ? player != null && player.onGenericMotionEvent(e) : inject(e); }
+
+    // ---------------------------------------------------------------- PortHub's touch gamepad
+
+    /** Bit in PortHub's touch layout -> Android controller key code. */
+    private static final int[] PAD_KEYS = {
+        KeyEvent.KEYCODE_BUTTON_A, KeyEvent.KEYCODE_BUTTON_B, KeyEvent.KEYCODE_BUTTON_X, KeyEvent.KEYCODE_BUTTON_Y,
+        KeyEvent.KEYCODE_BUTTON_SELECT, KeyEvent.KEYCODE_BUTTON_MODE, KeyEvent.KEYCODE_BUTTON_START,
+        KeyEvent.KEYCODE_BUTTON_THUMBL, KeyEvent.KEYCODE_BUTTON_THUMBR, KeyEvent.KEYCODE_BUTTON_L1, KeyEvent.KEYCODE_BUTTON_R1,
+        KeyEvent.KEYCODE_DPAD_UP, KeyEvent.KEYCODE_DPAD_DOWN, KeyEvent.KEYCODE_DPAD_LEFT, KeyEvent.KEYCODE_DPAD_RIGHT,
+    };
+
+    private void onPad(int b, float[] a) {
+        if (touchSuspended) return;
+        sendPad(b, a);
+    }
+
+    private void sendPad(int b, float[] a) {
+        b &= 0x7fff;
+        int now = (int) SystemClock.uptimeMillis();
+        if (padDownTime == 0) padDownTime = now;
+        int changed = b ^ padButtons;
+        for (int i = 0; i < PAD_KEYS.length; i++) if ((changed & (1 << i)) != 0) {
+            injectPadKey(PAD_KEYS[i], (b & (1 << i)) != 0, now);
+        }
+        padButtons = b;
+        for (int i = 0; i < 6; i++) padAxes[i] = Float.isFinite(a[i]) ? Math.max(i < 4 ? -1f : 0f, Math.min(1f, a[i])) : 0f;
+        MotionEvent.PointerProperties[] props = { new MotionEvent.PointerProperties() };
+        props[0].id = 0;
+        props[0].toolType = MotionEvent.TOOL_TYPE_UNKNOWN;
+        MotionEvent.PointerCoords[] coords = { new MotionEvent.PointerCoords() };
+        coords[0].clear();
+        coords[0].setAxisValue(MotionEvent.AXIS_X, padAxes[0]);
+        coords[0].setAxisValue(MotionEvent.AXIS_Y, padAxes[1]);
+        coords[0].setAxisValue(MotionEvent.AXIS_Z, padAxes[2]);
+        coords[0].setAxisValue(MotionEvent.AXIS_RZ, padAxes[3]);
+        float hatX = (b & (1 << 14)) != 0 ? 1f : (b & (1 << 13)) != 0 ? -1f : 0f;
+        float hatY = (b & (1 << 12)) != 0 ? 1f : (b & (1 << 11)) != 0 ? -1f : 0f;
+        coords[0].setAxisValue(MotionEvent.AXIS_HAT_X, hatX);
+        coords[0].setAxisValue(MotionEvent.AXIS_HAT_Y, hatY);
+        coords[0].setAxisValue(MotionEvent.AXIS_LTRIGGER, padAxes[4]);
+        coords[0].setAxisValue(MotionEvent.AXIS_RTRIGGER, padAxes[5]);
+        coords[0].setAxisValue(MotionEvent.AXIS_GAS, padAxes[5]);
+        coords[0].setAxisValue(MotionEvent.AXIS_BRAKE, padAxes[4]);
+        MotionEvent e = MotionEvent.obtain(padDownTime, now, MotionEvent.ACTION_MOVE, 1, props, coords,
+            0, 0, 1f, 1f, VIRTUAL_PAD, 0, PAD_SOURCE, 0);
+        injectGenericMotion(e);
+        e.recycle();
+        if (b == 0 && padAxes[0] == 0 && padAxes[1] == 0 && padAxes[2] == 0 && padAxes[3] == 0 && padAxes[4] == 0 && padAxes[5] == 0) padDownTime = 0;
+    }
+
+    private void injectPadKey(int code, boolean down, long now) {
+        if (player == null && player23 == null) return;
+        KeyEvent e = new KeyEvent(now, now, down ? KeyEvent.ACTION_DOWN : KeyEvent.ACTION_UP, code, 0, 0,
+            VIRTUAL_PAD, 0, 0, InputDevice.SOURCE_GAMEPAD);
+        if (player23 != null) { if (down) view.onKeyDown(code, e); else view.onKeyUp(code, e); }
+        else if (modern) { if (down) player.onKeyDown(code, e); else player.onKeyUp(code, e); }
+        else inject(e);
+    }
+
+    private void injectGenericMotion(MotionEvent e) {
+        if (player23 != null) view.onGenericMotionEvent(e);
+        else if (modern) { if (player != null) player.onGenericMotionEvent(e); }
+        else inject(e);
+    }
+
+    private void onTouch(float x, float y, boolean down) {
+        if (touchSuspended || (player == null && player23 == null)) return;
+        long now = SystemClock.uptimeMillis();
+        if (down) {
+            if (!touchDown) {
+                touchDown = true;
+                touchDownTime = now;
+                touchX = x; touchY = y;
+                sendTouch(MotionEvent.ACTION_DOWN, x, y, now);
+            } else {
+                touchX = x; touchY = y;
+                sendTouch(MotionEvent.ACTION_MOVE, x, y, now);
+            }
+        } else if (touchDown) {
+            touchDown = false;
+            sendTouch(MotionEvent.ACTION_UP, touchX, touchY, now);
+        }
+    }
+
+    private void sendTouch(int action, float x, float y, long now) {
+        MotionEvent e = MotionEvent.obtain(touchDownTime, now, action, x, y, 0);
+        e.setSource(InputDevice.SOURCE_TOUCHSCREEN);
+        if (player23 != null) view.onTouchEvent(e);
+        else if (modern) { if (player != null) player.onTouchEvent(e); }
+        else inject(e);
+        e.recycle();
+    }
+
+    private void onSuspend(boolean on) {
+        if (on == touchSuspended) return;
+        touchSuspended = on;
+        if (on) {
+            sendPad(0, new float[6]);
+            if (touchDown) { touchDown = false; sendTouch(MotionEvent.ACTION_UP, touchX, touchY, SystemClock.uptimeMillis()); }
+            padButtons = 0;
+            java.util.Arrays.fill(padAxes, 0f);
+        }
+    }
 }

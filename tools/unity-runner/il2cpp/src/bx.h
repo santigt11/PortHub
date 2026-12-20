@@ -14,6 +14,7 @@ void bx_register_code(void* p, size_t len, int prot);
 uint64_t bx_call(void* fn, int nargs, ...);
 void* bx_import_bridge(bx_import_t* im);
 void bx_thread_setup(size_t stacksize, void** stack_lo, void** stack_hi);
+int bx_thread_setup_native(size_t max_stack, void** stack_lo, void** stack_hi, void** native_lo, void** native_hi);
 void bx_main_stack(void** lo, void** hi);
 void bx_set_gs(void* teb);
 void bx_get_regs(void* emu, uint64_t* r16, uint64_t* rip);

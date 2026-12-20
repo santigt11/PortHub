@@ -1,6 +1,9 @@
 package org.fmod;
 
+import android.content.BroadcastReceiver;
 import android.content.Context;
+import android.content.Intent;
+import android.content.IntentFilter;
 import android.content.pm.PackageManager;
 import android.content.res.AssetManager;
 import android.media.AudioManager;
@@ -76,6 +79,29 @@ public class FMOD {
         if (gContext == null) return false;
         AudioManager am = (AudioManager) gContext.getSystemService(Context.AUDIO_SERVICE);
         return am != null && (am.isBluetoothA2dpOn() || am.isBluetoothScoOn());
+    }
+
+    private static BroadcastReceiver headsetReceiver;
+    private static native void OutputAAudioHeadphonesChanged();
+
+    /** FMOD 2.01 llama a estos métodos al iniciar/cerrar el sistema de audio (detección de auriculares). */
+    public static void registerHeadsetDetection() {
+        if (gContext == null || headsetReceiver != null) return;
+        headsetReceiver = new BroadcastReceiver() {
+            @Override public void onReceive(Context context, Intent intent) {
+                if (intent != null && Intent.ACTION_HEADSET_PLUG.equals(intent.getAction())) {
+                    try { OutputAAudioHeadphonesChanged(); } catch (Throwable ignored) { }
+                }
+            }
+        };
+        try { gContext.registerReceiver(headsetReceiver, new IntentFilter(Intent.ACTION_HEADSET_PLUG)); }
+        catch (RuntimeException e) { headsetReceiver = null; }
+    }
+
+    public static void deregisterHeadsetDetection() {
+        if (gContext == null || headsetReceiver == null) return;
+        try { gContext.unregisterReceiver(headsetReceiver); } catch (RuntimeException ignored) { }
+        headsetReceiver = null;
     }
 
     public static int fileDescriptorFromUri(String uri) {

@@ -88,6 +88,7 @@ static void find_root(void)
 //   zips=/a.zip|/b.zip      the game's data as zips (entries assets/bin/Data/...), mounted in place of OBB files
 //   obbVersion=1            the version code in the OBB file names
 //   persistent=/path        Application.persistentDataPath (where the game keeps its saves)
+//   dataPath=/path          Application.dataPath (games que guardan partidas junto a los datos, p. ej. <dataPath>/save)
 //   trace=icalls[:filter],api,input,fmod,mb   debug logging
 static struct { char key[32], val[480]; } cfg[16]; static int ncfg;
 const char* loader_root(void) { return root; }
@@ -300,15 +301,28 @@ static void env_check(const char* tag)
     if (bad >= 0) LOG("env %s: environ %p entry %d is %p (bad)", tag, (void*)environ, bad, (void*)badv);
     else LOG("env %s: environ %p, %d entries", tag, (void*)environ, n);
 }
+static int page_readable(const void* p)
+{
+    long ps = sysconf(_SC_PAGESIZE); if (ps <= 0) ps = 4096;
+    uintptr_t pg = (uintptr_t)p & ~((uintptr_t)ps - 1);
+    unsigned char vec;
+    return mincore((void*)pg, (size_t)ps, &vec) == 0;
+}
 static void env_pin(void)
 {
     static char** pinned;
     char** pg = mmap(NULL, 65536, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
     if (pg == MAP_FAILED) return;
-    int n = 0;
-    for (char** e = environ; e && *e && n < 8000; e++) if ((uintptr_t)*e >= 0x10000) pg[n++] = *e;
+    int n = 0, bad = 0;
+    for (char** e = environ; e && *e; e++)
+    {
+        uintptr_t v = (uintptr_t)*e;
+        if (v >= 0x10000 && v < 0x0000800000000000ULL && page_readable(*e)) { if (n < 8000) pg[n++] = *e; }
+        else { bad++; LOG("env_pin: skip bad entry %p", (void*)v); }
+    }
     pg[n] = NULL;
     environ = pinned = pg;
+    if (bad) LOG("env_pin: %d entries, %d bad skipped", n, bad);
 }
 
 static void do_init(void)
@@ -686,11 +700,174 @@ typedef struct icall {
     int clamp0;     // float result clamped at 0 (see il2cpp_add_internal_call)
     int morres;     // Screen.resolutions: add scaled-down modes (see more_resolutions)
     int persist;    // Application.persistentDataPath: persistent= from il2cpp.properties
+    int datapath;   // Application.dataPath: dataPath= from il2cpp.properties (partidas en <dataPath>/save)
+    int rtfmt;      // RenderTexture RGBA16 UNorm workaround (1 desc x0, 2 desc x1, 3 CommandBuffer format x6, 4 CommandBuffer desc)
+    int rtlog;
+    int vsync;      // QualitySettings.set_vSyncCount: el límite de FPS de PortHub lo sustituye (vSyncCount 0 + targetFrameRate)
+    int setfps;     // Application.set_targetFrameRate: idem
+    int setres;     // Screen.SetResolution: tras aplicarla, reaplica el límite de FPS
 } icall_t;
+
+// Límite de FPS configurado en PortHub (Game settings -> fps, llega como PORTHUB_FPS) o en il2cpp.properties (fps=).
+static int porthub_fps = -1;
+static void* n_set_vsync;
+static void* n_set_fps;
+static int fps_logged;
+static int fps_limit(void)
+{
+    if (porthub_fps < 0)
+    {
+        int v = 0;
+        const char* e = getenv("PORTHUB_FPS");
+        if (e && *e) v = atoi(e);
+        if (v <= 0) { const char* c = loader_cfg("fps"); if (c && *c) v = atoi(c); }
+        porthub_fps = v > 0 && v <= 1000 ? v : 0;
+        if (porthub_fps) LOG("fps: limit %d", porthub_fps);
+    }
+    return porthub_fps;
+}
+typedef void (*fps_setter_t)(int32_t, void*);
+static void fps_set(int32_t v, void* fn) { if (fn) ((fps_setter_t)fn)(v, NULL); }
+
+// Diagnóstico del Input Manager antiguo (trace=input): muestra los ejes y botones que lee el juego.
+static int ic_name_is(const char* name, const char* want)
+{
+    size_t n = strlen(want);
+    return !strncmp(name, want, n) && (name[n] == 0 || name[n] == '(');
+}
+static int input_trace(void)
+{
+    static int on = -1;
+    if (on < 0) on = loader_trace("input", NULL, 0);
+    return on;
+}
+static int il2cpp_name(u64 p, char* out, size_t cap)
+{
+    if (p < 0x10000) return 0;
+    int32_t n = *(const int32_t*)((const char*)p + 0x10);
+    if (n < 0 || n > 64) return 0;
+    const uint16_t* ch = (const uint16_t*)((const char*)p + 0x14);
+    size_t k = 0;
+    for (int32_t i = 0; i < n && k + 1 < cap; i++) out[k++] = ch[i] < 128 ? (char)ch[i] : '?';
+    out[k] = 0;
+    return k > 0;
+}
+static void trace_axis(u64 arg, float v)
+{
+    if (!input_trace()) return;
+    char name[48];
+    if (!il2cpp_name(arg, name, sizeof name)) return;
+    static struct { char n[48]; float last; int seen; } cache[48]; static int nc;
+    for (int i = 0; i < nc; i++) if (!strcmp(cache[i].n, name))
+    {
+        if (!cache[i].seen || v > cache[i].last + 0.05f || v < cache[i].last - 0.05f)
+        {
+            cache[i].seen = 1; cache[i].last = v;
+            LOG("input: axis %s = %.3f", name, v);
+        }
+        return;
+    }
+    if (nc < 48) { snprintf(cache[nc].n, sizeof cache[nc].n, "%s", name); cache[nc].last = v; cache[nc].seen = 1; nc++; LOG("input: axis %s = %.3f", name, v); }
+}
+static void trace_key(int32_t key, int down, int probe)
+{
+    static int32_t keys[64]; static uint8_t held[64]; static int nk;
+    int idx = -1;
+    for (int i = 0; i < nk; i++) if (keys[i] == key) { idx = i; break; }
+    if (idx < 0) { if (nk >= 64) return; idx = nk; keys[nk++] = key; held[idx] = 0; }
+    if ((down != 0) != (held[idx] != 0))
+    {
+        held[idx] = down ? 1 : 0;
+        LOG("input: key %d %s%s", key, down ? "down" : "up", probe ? " (probe)" : "");
+    }
+}
 
 #define API(n) ga_fn[I_##n]
 static u64 X0(int i) { return bx_call(ga_fn[i], 0); }
 #define C(n, k, ...) bx_call(API(n), k, __VA_ARGS__)
+
+// legacyPad=rewired-win: Rewired de un juego compilado para Windows cree estar en Windows (DetectPlatform fija
+// Platform.Windows) y usa su mapa "fallback_Windows" con el Input Manager antiguo de Unity, pero el motor es el de
+// Android y entrega el mando con la disposición de Android: stick derecho en los ejes 3/4, cruceta en 5/6, gatillos
+// en 7/8 (y 13/12) y Back/Start en los botones 11/10. Se traducen las lecturas de UnityEngine.Input a lo que espera
+// el mapa de Windows: gatillos en el eje 3 (combinado) y 9/10, stick derecho en 4/5, cruceta en 6/7 (Y invertida),
+// Back/Start en los botones 6/7.
+static int legacy_pad_rewired(void)
+{
+    static int on = -1;
+    if (on < 0) { const char* p = loader_cfg("legacyPad"); on = p && !strcmp(p, "rewired-win"); }
+    return on;
+}
+static u64 pad_axis_string(int n)
+{
+    static u64 cache[30];
+    static uint32_t gch[30];
+    if (n < 1 || n > 29) return 0;
+    if (!cache[n])
+    {
+        char b[24]; snprintf(b, sizeof b, "Joy1Axis%d", n);
+        cache[n] = C(il2cpp_string_new, 1, (u64)b);
+        // El recolector de IL2CPP no ve las variables estáticas de esta librería: el string se mantiene vivo con un
+        // gchandle o se libera y GetAxisRaw deja de encontrar el eje (devolvía 0 en los gatillos y la cruceta).
+        if (cache[n]) gch[n] = (uint32_t)C(il2cpp_gchandle_new, 2, cache[n], 1);
+    }
+    return cache[n];
+}
+typedef float (*getaxis_fn_t)(u64, void*);
+static float real_joy1_axis(u64 fn, int n)
+{
+    u64 s = pad_axis_string(n);
+    return s && fn ? ((getaxis_fn_t)fn)(s, NULL) : 0.0f;
+}
+static int joy1_axis_number(u64 arg)
+{
+    char name[48];
+    if (!il2cpp_name(arg, name, sizeof name) || strncmp(name, "Joy1Axis", 8)) return 0;
+    int n = atoi(name + 8);
+    return n >= 1 && n <= 29 ? n : 0;
+}
+static float pad_axis_value(u64 fn, int n)
+{
+    switch (n)
+    {
+    case 3: {   // eje combinado de gatillos en Windows: LT negativo, RT positivo
+        float l = real_joy1_axis(fn, 7), r = real_joy1_axis(fn, 8);
+        if (l == 0.0f) l = real_joy1_axis(fn, 13);
+        if (r == 0.0f) r = real_joy1_axis(fn, 12);
+        return r - l;
+    }
+    case 4: return real_joy1_axis(fn, 3);    // stick derecho X
+    case 5: return real_joy1_axis(fn, 4);    // stick derecho Y
+    case 6: return real_joy1_axis(fn, 5);    // cruceta X
+    case 7: return -real_joy1_axis(fn, 6);   // cruceta Y: Android arriba = -1, Windows arriba = +1
+    case 9: {   // LT separado
+        float l = real_joy1_axis(fn, 7);
+        return l != 0.0f ? l : real_joy1_axis(fn, 13);
+    }
+    case 10: {  // RT separado
+        float r = real_joy1_axis(fn, 8);
+        return r != 0.0f ? r : real_joy1_axis(fn, 12);
+    }
+    default: return 0.0f;
+    }
+}
+static int32_t pad_key_value(int32_t k)
+{
+    if (k == 356) return 361;   // Back/Select de Windows <- botón 11 de Android (Select)
+    if (k == 357) return 360;   // Start de Windows <- botón 10 de Android (Start)
+    return k;
+}
+// Mientras haya un botón del mando pulsado, Unity Android también inventa teclas de teclado para algunos botones
+// (LB/RB como Shift, Start como Return) y el mapa de teclado del juego las lee (p. ej. Sprint = LeftShift: mantener LB
+// hacía correr). Se anulan las teclas de teclado mientras el mando tenga un botón pulsado.
+static int pad_any_button_down(u64 fn)
+{
+    typedef int (*getkey_t)(int32_t, void*);
+    if (!fn) return 0;
+    for (int32_t k = 350; k < 370; k++)
+        if (((getkey_t)fn)(k, NULL) & 0xff) return 1;
+    return 0;
+}
 
 static int hfa_of(u64 klass, int* elem, int* count, int depth)
 {
@@ -1004,6 +1181,44 @@ static u64 more_resolutions(u64 arr)
     return out;
 }
 
+// RenderTexture en GLES3/ANGLE: GraphicsFormat 24 (R16G16B16A16_UNorm) no se puede usar como color
+// target; se cambia por 48 (R16G16B16A16_SFloat). El descriptor lo lleva en +0x14.
+static void rt_format_fix(icall_t* ic, u64* x)
+{
+    if (!ic->rtfmt) return;
+    if (!ic->rtlog)
+    {
+        ic->rtlog = 1;
+        LOG("rtfmt hook %d %s: nargs %d ret %d x0 %llx x1 %llx x2 %llx",
+            ic->rtfmt, ic->name, ic->nargs, ic->ret.kind,
+            (unsigned long long)x[0], (unsigned long long)x[1], (unsigned long long)x[2]);
+    }
+    int changed = 0;
+    if (ic->rtfmt == 3)
+    {
+        if (ic->nargs > 6 && x[6] == 24) { x[6] = 48; changed = 1; }
+    }
+    else if (ic->rtfmt == 5)
+    {
+        if (ic->nargs > 1 && (x[1] & 0xffffffffu) == 24) { x[1] = 48; changed = 1; }
+    }
+    else if (ic->rtfmt == 1 || ic->rtfmt == 2)
+    {
+        int idx = ic->rtfmt == 1 ? 0 : 1;
+        u64 p = ic->nargs > idx ? x[idx] : 0;
+        if (p > 0x10000 && p < 0x0000800000000000ULL)
+        {
+            int32_t f = *(int32_t*)(p + 0x14);
+            if (f == 24) { *(int32_t*)(p + 0x14) = 48; changed = 1; }
+        }
+    }
+    if (changed)
+    {
+        static int nfix;
+        if (nfix++ < 12) LOG("RenderTexture: GraphicsFormat 24 -> 48 via %s", ic->name);
+    }
+}
+
 static void icall_handler(void* emu, void* data)
 {
     icall_t* ic = data;
@@ -1072,6 +1287,26 @@ static void icall_handler(void* emu, void* data)
         }
         if (hidden) x[8] = g[1];     // Windows hidden return buffer (rcx) -> x8 (used if > 16 bytes)
     }
+    rt_format_fix(ic, x);
+    int fps = (ic->vsync || ic->setfps || ic->setres) ? fps_limit() : 0;
+    if (fps > 0)
+    {
+        // El juego usa vsync y un modo de pantalla (p. ej. 60 Hz) en vez de targetFrameRate. Con un límite de PortHub
+        // se apaga su vsync y se fija targetFrameRate al límite, igual que los shims de los juegos Mono.
+        if (ic->vsync) x[0] = 0;
+        else if (ic->setfps) x[0] = (u64)(int64_t)fps;
+    }
+    int pad_axis = 0;
+    if (legacy_pad_rewired())
+    {
+        if (ic_name_is(ic->name, "UnityEngine.Input::GetAxisRaw") || ic_name_is(ic->name, "UnityEngine.Input::GetAxis"))
+            pad_axis = joy1_axis_number(x[0]);
+        else if (ic_name_is(ic->name, "UnityEngine.Input::GetKeyInt") || ic_name_is(ic->name, "UnityEngine.Input::GetKeyDownInt") || ic_name_is(ic->name, "UnityEngine.Input::GetKeyUpInt"))
+        {
+            int32_t k = (int32_t)x[0], nk = pad_key_value(k);
+            if (nk != k) x[0] = (u32)nk;
+        }
+    }
     u64 ret[6];
     icall_frame_t fr; fr.prev = icall_top; fr.exc = 0;
     icall_top = &fr;
@@ -1087,9 +1322,54 @@ static void icall_handler(void* emu, void* data)
     if (TRACE_IC(ic)) LOG("  native %p x0 %llx x1 %llx x2 %llx x3 %llx", ic->fn, (unsigned long long)x[0], (unsigned long long)x[1], (unsigned long long)x[2], (unsigned long long)x[3]);
     ncall_roomy(ic->name, ic->fn, x, v, stk, ns, ret);
     icall_top = fr.prev;
+    if (fps > 0)
+    {
+        if (ic->vsync) fps_set(fps, n_set_fps);
+        else if (ic->setfps) fps_set(0, n_set_vsync);
+        else if (ic->setres) { fps_set(0, n_set_vsync); fps_set(fps, n_set_fps); }
+        if ((ic->vsync || ic->setfps || ic->setres) && !fps_logged)
+        {
+            fps_logged = 1;
+            LOG("fps: cap %d active (vSyncCount 0, targetFrameRate %d)", fps, fps);
+        }
+    }
+    if (pad_axis && (pad_axis == 3 || pad_axis == 4 || pad_axis == 5 || pad_axis == 6 || pad_axis == 7 || pad_axis == 9 || pad_axis == 10))
+        *(float*)&ret[2] = pad_axis_value((u64)ic->fn, pad_axis);
+    if (legacy_pad_rewired() && ic->fn && ((int32_t)ret[0] & 0xff)
+        && (int32_t)x[0] > 0 && (int32_t)x[0] < 323
+        && (ic_name_is(ic->name, "UnityEngine.Input::GetKeyInt") || ic_name_is(ic->name, "UnityEngine.Input::GetKeyDownInt") || ic_name_is(ic->name, "UnityEngine.Input::GetKeyUpInt"))
+        && pad_any_button_down((u64)ic->fn))
+        ret[0] = 0;
+    if (input_trace() && ic->fn)
+    {
+        if (ic_name_is(ic->name, "UnityEngine.Input::GetAxisRaw") || ic_name_is(ic->name, "UnityEngine.Input::GetAxis"))
+            trace_axis(x[0], *(float*)&ret[2]);
+        else if (ic_name_is(ic->name, "UnityEngine.Input::GetKeyInt"))
+        {
+            int32_t k = (int32_t)x[0]; int r = (int32_t)ret[0] & 0xff;
+            trace_key(k, r, 0);
+            // Back/Start en Rewired (fallback Android) se leen como Escape (27) y Menu (319): probar también
+            // los botones de joystick de Unity para ver cuál corresponde a Select/Start en Android.
+            if (k == 27 || k == 319)
+            {
+                typedef int (*getkey_t)(int32_t, void*);
+                for (int32_t b = 330; b < 350; b++) trace_key(b, ((getkey_t)ic->fn)(b, NULL) & 0xff, 1);
+            }
+        }
+        else if (ic_name_is(ic->name, "UnityEngine.Input::GetKeyDownInt") || ic_name_is(ic->name, "UnityEngine.Input::GetKeyUpInt"))
+        {
+            if ((int32_t)ret[0] & 0xff) trace_key((int32_t)x[0], 1, 0);
+        }
+    }
     if (TRACE_IC(ic)) LOG("  -> x0 %llx d0 %g", (unsigned long long)ret[0], *(double*)&ret[2]);
     if (ic->morres) ret[0] = more_resolutions(ret[0]);
     if (ic->persist) ret[0] = C(il2cpp_string_new, 1, (u64)loader_cfg("persistent"));
+    if (ic->datapath) ret[0] = C(il2cpp_string_new, 1, (u64)loader_cfg("dataPath"));
+    if (ic->rtfmt == 6 && (ret[0] & 0xffffffffu) == 24)
+    {
+        ret[0] = 48;
+        static int nfu; if (nfu++ < 4) LOG("GraphicsFormatUtility: GraphicsFormat 24 -> 48");
+    }
     argd_t* r = &ic->ret;
     u64* G = bx_emu_gpr(emu); uint8_t* X = bx_emu_xmm(emu);
     if (ic->state == 2 || r->kind <= K_U32) G[0] = ret[0];
@@ -1316,6 +1596,11 @@ static void bindings_free(void* ptr)
     }
     ((void (*)(void*))n_bfree)(ptr);
 }
+static int name_is(const char* name, const char* want)
+{
+    size_t n = strlen(want);
+    return !strncmp(name, want, n) && (name[n] == 0 || name[n] == '(');
+}
 static void* persist_override(const char* name, void* fn)
 {
     if (!loader_cfg("persistent")) return NULL;
@@ -1334,11 +1619,25 @@ EXPORT void il2cpp_add_internal_call(const char* name, void* fn)
     ic->name = strdup(name); ic->fn = fn;
     { void* o = cbuf_override(name, fn); if (o) ic->fn = o; }
     { void* o = persist_override(name, fn); if (o) ic->fn = o; }
+    ic->vsync = name_is(name, "UnityEngine.QualitySettings::set_vSyncCount");
+    ic->setfps = name_is(name, "UnityEngine.Application::set_targetFrameRate");
+    ic->setres = name_is(name, "UnityEngine.Screen::SetResolution");
+    if (ic->vsync) n_set_vsync = fn;
+    if (ic->setfps) n_set_fps = fn;
     // The arm64 engine's GammaToLinearSpace returns tiny negatives (-1.6e-6) for black where the x86 one gives 0.
     // LinearColor.Convert then throws for every light with a black channel, and scenes lose their lights for GI.
     ic->clamp0 = !strcmp(name, "UnityEngine.Mathf::GammaToLinearSpace");
     ic->morres = !strcmp(name, "UnityEngine.Screen::get_resolutions");
     ic->persist = !strcmp(name, "UnityEngine.Application::get_persistentDataPath") && loader_cfg("persistent");
+    ic->datapath = !strcmp(name, "UnityEngine.Application::get_dataPath") && loader_cfg("dataPath");
+    // GLES3/ANGLE no ofrece R16G16B16A16_UNorm (GraphicsFormat 24) como render target y SIGNALIS lo pide
+    // (p. ej. RenderTextureFormat.RGBAUShort). Se sustituye por R16G16B16A16_SFloat (48), soportado.
+    if (name_is(name, "UnityEngine.RenderTexture::GetTemporary_Internal_Injected")) ic->rtfmt = 1;
+    else if (name_is(name, "UnityEngine.RenderTexture::SetRenderTextureDescriptor_Injected")) ic->rtfmt = 2;
+    else if (name_is(name, "UnityEngine.Rendering.CommandBuffer::GetTemporaryRT")) ic->rtfmt = 3;
+    else if (name_is(name, "UnityEngine.Rendering.CommandBuffer::GetTemporaryRTWithDescriptor_Injected")) ic->rtfmt = 4;
+    else if (name_is(name, "UnityEngine.RenderTexture::set_graphicsFormat")) ic->rtfmt = 5;
+    else if (name_is(name, "UnityEngine.Experimental.Rendering.GraphicsFormatUtility::GetGraphicsFormat_Native_RenderTextureFormat")) ic->rtfmt = 6;
     void* br = bx_bridge_cb(icall_handler, ic, ic->name);
     pthread_mutex_lock(&icall_lock); n_icalls++; pthread_mutex_unlock(&icall_lock);
     fwd(I_il2cpp_add_internal_call, (u64)name, (u64)br, 0, 0, 0, 0, 0, 0);
@@ -1467,6 +1766,11 @@ EXPORT int il2cpp_init(const char* domain)
     LOG("il2cpp_init returned %d", r);
     if (r) il2cpp_add_internal_call("UnityEngine.Screen::GetDisplayLayoutImpl", (void*)display_layout);
     if (r) il2cpp_add_internal_call("UnityEngine.Screen::GetMainWindowDisplayInfo_Injected", (void*)main_window_display);
+    if (r && loader_cfg("gc") && !strcmp(loader_cfg("gc"), "off"))
+    {
+        fwd(I_il2cpp_gc_disable, 0, 0, 0, 0, 0, 0, 0, 0);
+        LOG("GC disabled by config (gc=off)");
+    }
     trace_api = loader_trace("api", NULL, 0) ? 1000000 : 0;
     return r;
 }

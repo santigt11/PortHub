@@ -30,6 +30,86 @@ extern char** environ;
 
 static char* fake_env[512];
 static uintptr_t auxv_copy[256];
+// The thread that calls bx_init runs x64 code on Box64's own stack, separate from its native pthread
+// stack. Boehm GC scans from the x64 RSP up to TEB.StackBase, so roots held in native frames (Unity
+// deserialising managed objects, for example) were invisible and those objects could be collected
+// mid-construction. Move the main x64 stack into the unused lower part of that same pthread stack:
+// the whole range up to the native stack top is then mapped and scanned.
+static uintptr_t main_stack_lo, main_stack_hi;
+const char* loader_cfg(const char* key);
+
+static int find_rw_mapping(uintptr_t addr, uintptr_t* out_lo, uintptr_t* out_hi)
+{
+    FILE* f = fopen("/proc/self/maps", "r");
+    if (!f) return 0;
+    char line[512]; int found = 0;
+    while (fgets(line, sizeof line, f))
+    {
+        unsigned long lo, hi; char perms[8];
+        if (sscanf(line, "%lx-%lx %7s", &lo, &hi, perms) == 3 && perms[0] == 'r' && perms[1] == 'w'
+            && addr >= lo && addr < hi)
+        {
+            *out_lo = lo; *out_hi = hi; found = 1; break;
+        }
+    }
+    fclose(f);
+    return found;
+}
+
+static int pick_thread_xstack(uintptr_t sp, size_t max_stack, uintptr_t* out_xlo, uintptr_t* out_xsize, uintptr_t* out_nlo, uintptr_t* out_nhi)
+{
+    uintptr_t lo = 0, hi = 0;
+    if (!find_rw_mapping(sp, &lo, &hi)) return 0;
+    size_t total = hi - lo;
+    size_t xsize = total / 2;
+    if (xsize > max_stack) xsize = max_stack;
+    uintptr_t xlo = (lo + 0xfff + 0x1000) & ~(uintptr_t)0xfff;       // leave one page at the bottom
+    uintptr_t max_top = (sp > 0x20000 ? sp - 0x10000 : sp) & ~(uintptr_t)0xfff;   // keep 64 KB away from current ARM frames
+    if (xlo + xsize > max_top) xsize = max_top > xlo ? max_top - xlo : 0;
+    xsize &= ~(size_t)0xfff;
+    if (xsize < (64u << 10)) return 0;
+    *out_xlo = xlo; *out_xsize = xsize; *out_nlo = lo; *out_nhi = hi;
+    return 1;
+}
+
+static void rebase_main_stack(x64emu_t* emu)
+{
+    const char* off = loader_cfg("xstack");
+    if (off && !strcmp(off, "off")) { fprintf(stderr, "[shim] main x64 stack: keeping Box64's stack\n"); return; }
+    uintptr_t sp = (uintptr_t)__builtin_frame_address(0), xlo = 0, xsize = 0, lo = 0, hi = 0;
+    if (!pick_thread_xstack(sp, 4u << 20, &xlo, &xsize, &lo, &hi))
+    {
+        fprintf(stderr, "[shim] main x64 stack: native stack too small or not found (sp %lx)\n", (unsigned long)sp);
+        return;
+    }
+    emu->init_stack = (void*)xlo;
+    emu->size_stack = (uint32_t)xsize;
+    emu->regs[_SP].q[0] = (xlo + xsize) & ~(uintptr_t)15;
+    main_stack_lo = lo; main_stack_hi = hi;
+    fprintf(stderr, "[shim] main stack: native %lx-%lx (%zu KB), x64 %lx-%lx (%zu KB)\n",
+        (unsigned long)lo, (unsigned long)hi, (hi - lo) >> 10,
+        (unsigned long)xlo, (unsigned long)(xlo + xsize), xsize >> 10);
+}
+
+// A native (non-Box64) thread that calls into the game for the first time gets its x64 stack in the
+// lower part of its own pthread stack, for the same GC reason as the main thread.
+int bx_thread_setup_native(size_t max_stack, void** stack_lo, void** stack_hi, void** native_lo, void** native_hi)
+{
+    if (thread_get_emu_no_create()) { *stack_lo = *stack_hi = *native_lo = *native_hi = NULL; return 1; }
+    uintptr_t sp = (uintptr_t)__builtin_frame_address(0), xlo = 0, xsize = 0, lo = 0, hi = 0;
+    if (!pick_thread_xstack(sp, max_stack, &xlo, &xsize, &lo, &hi)) return 0;
+    x64emu_t* emu = NewX64Emu(my_context, my_context->exit_bridge, xlo, xsize, 0);
+    SetupX64Emu(emu, NULL);
+    thread_set_emu(emu);
+    static int nlog;
+    if (nlog++ < 12)
+        fprintf(stderr, "[shim] attached thread stack: native %lx-%lx (%zu KB), x64 %lx-%lx (%zu KB)\n",
+            (unsigned long)lo, (unsigned long)hi, (hi - lo) >> 10,
+            (unsigned long)xlo, (unsigned long)(xlo + xsize), xsize >> 10);
+    *stack_lo = (void*)xlo; *stack_hi = (void*)(xlo + xsize);
+    *native_lo = (void*)lo; *native_hi = (void*)hi;
+    return 1;
+}
 
 int bx_init(const char* stub_path)
 {
@@ -56,6 +136,7 @@ int bx_init(const char* stub_path)
     x64emu_t* emu = NULL; elfheader_t* elf = NULL;
     int r = initialize(2, argv, fake_env, &emu, &elf, 0);
     environ = saved;
+    if (!r && emu) rebase_main_stack(emu);
     return r;
 }
 
@@ -292,6 +373,7 @@ void bx_thread_setup(size_t stacksize, void** stack_lo, void** stack_hi)
 
 void bx_main_stack(void** lo, void** hi)
 {
+    if (main_stack_lo && main_stack_hi) { *lo = (void*)main_stack_lo; *hi = (void*)main_stack_hi; return; }
     *lo = my_context->stack; *hi = (char*)my_context->stack + my_context->stacksz;
 }
 

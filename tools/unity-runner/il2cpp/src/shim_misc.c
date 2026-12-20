@@ -15,8 +15,22 @@
 #include "shim.h"
 
 static char g_root[512] = "/data/local/tmp/m1/game";
+static char g_redir_from[256], g_redir_to[512];
 void shim_set_root(const char* r) { strncpy(g_root, r, sizeof g_root - 1); }
 const char* shim_root(void) { return g_root; }
+void shim_set_redirect(const char* from, const char* to)
+{
+    g_redir_from[0] = g_redir_to[0] = 0;
+    if (!from || !*from || !to || !*to) return;
+    size_t n = strlen(from); if (n >= sizeof g_redir_from) n = sizeof g_redir_from - 1;
+    for (size_t i = 0; i < n; i++) g_redir_from[i] = from[i] == '\\' ? '/' : from[i];
+    while (n && g_redir_from[n - 1] == '/') n--;
+    g_redir_from[n] = 0;
+    size_t m = strlen(to); if (m >= sizeof g_redir_to) m = sizeof g_redir_to - 1;
+    memcpy(g_redir_to, to, m);
+    while (m && g_redir_to[m - 1] == '/') m--;
+    g_redir_to[m] = 0;
+}
 static uint8_t* g_img; static size_t g_imgsz;
 void shim_note_image(uint8_t* b, size_t s) { g_img = b; g_imgsz = s; }
 
@@ -65,6 +79,21 @@ char* map_path(const WCHAR16* wp)
     const char* p = u;
     if (!strncmp(p, "//?/", 4)) p += 4;
     char* out;
+    if (g_redir_from[0]) {
+        size_t fl = strlen(g_redir_from);
+        if (!strncasecmp(p, g_redir_from, fl) && (p[fl] == 0 || p[fl] == '/')) {
+            const char* rest = p + fl;
+            while (*rest == '/') rest++;
+            size_t need = strlen(g_redir_to) + (*rest ? strlen(rest) + 2 : 1);
+            out = malloc(need);
+            if (out) {
+                if (*rest) snprintf(out, need, "%s/%s", g_redir_to, rest);
+                else snprintf(out, need, "%s", g_redir_to);
+            }
+            free(u);
+            return out;
+        }
+    }
     // .NET's Windows path rules turn an Android path from the engine (persistentDataPath: /storage/emulated/0/...)
     // into C:\storage\...; those stay real Android paths instead of landing under the game folder.
     if (isalpha((unsigned char)p[0]) && p[1] == ':' &&

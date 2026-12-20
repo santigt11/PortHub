@@ -36,6 +36,7 @@ fmodVersion=0x00020203  FMOD version the silent stand-in reports
 trace=icalls[:Name],api,input,fmod,mb   debug logging (logcat tag porthub-il2cpp)
 steamid=7656119...      SteamID64 the Steam stand-in reports (games name save folders after it)
 persistent=/path        Application.persistentDataPath
+fps=30                  frame-rate cap when PortHub's Game settings (PORTHUB_FPS) doesn't set one (0 or absent: the game's own)
 patch=<rva>:<old hex>:<new hex>[;...]   byte patches to GameAssembly.dll, applied only where the old bytes match
 computeBuffers=cpu      keep ComputeBuffers in memory and draw DrawMeshInstancedIndirect as a procedural draw
 ```
@@ -50,6 +51,11 @@ OBB files.
 
 Two switches in the APK's `porthub.properties` are for these games: `fmod=on`, which loads FMOD's arm64 libraries
 before the player starts, and `hatDpad=on`, which sends hat-axis D-pads as D-pad keys.
+
+`fps` is the frame-rate limit of PortHub's Game settings page: the runner sets `PORTHUB_FPS` from the bridge
+(BridgeProvider), and the loader turns the game's `QualitySettings.vSyncCount` into `vSyncCount = 0` plus
+`Application.targetFrameRate = fps` (the same thing the Mono shims do). Without it the game's own V-Sync and
+refresh-rate mode decide the frame rate.
 
 ## Building
 

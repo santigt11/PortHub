@@ -1,13 +1,21 @@
 using Mono.Cecil;
 
 // On Android, .NET's SHA-1 calls into OpenSSL, which Android doesn't have (its libssl is BoringSSL and lacks the
-// symbols), so the process aborts. Cecil only hashes to work out a strong-named assembly's public key token when a
-// reference to it is imported. Filling in every token up front with a managed SHA-1 means Cecil never hashes.
+// symbols), so the process aborts. Cecil hashes to work out a strong-named assembly's public key token when a
+// reference to it is imported, or when reading an assembly's security declarations in ReadingMode.Immediate (their
+// type names are parsed before the caller gets the assembly). Filling in every token up front, and reading deferred
+// so Fix runs before those declarations are touched, means Cecil never hashes.
 static class Tokens
 {
     public static AssemblyDefinition Fix(AssemblyDefinition a)
     {
-        var n = a.Name;
+        Fix(a.Name);
+        foreach (var r in a.MainModule.AssemblyReferences) Fix(r);
+        return a;
+    }
+
+    static void Fix(AssemblyNameReference n)
+    {
         if (n.HasPublicKey && n.PublicKey is { Length: > 0 } key)
         {
             var h = Sha1(key);
@@ -15,7 +23,6 @@ static class Tokens
             for (int i = 0; i < 8; i++) token[i] = h[h.Length - 1 - i];
             n.PublicKeyToken = token;
         }
-        return a;
     }
 
     public static byte[] Sha1(byte[] data)

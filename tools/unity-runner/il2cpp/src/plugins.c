@@ -9,6 +9,7 @@
 #include <stdint.h>
 #include <pthread.h>
 #include <android/log.h>
+#include <sys/mman.h>
 #include "bx.h"
 typedef uint64_t u64;
 #define LOG(...) __android_log_print(ANDROID_LOG_INFO, "porthub-il2cpp", __VA_ARGS__)
@@ -169,6 +170,25 @@ static u64 map_bank(u64 p)
 }
 
 static int trace_fmod;
+// Copia segura de una cadena de argumento para el log: algunos argumentos son enteros pequeños (p. ej. la
+// versión de cabecera de FMOD_Studio_System_Create), no punteros; mincore evita leer direcciones no mapeadas.
+static void safe_cstr(u64 p, char* out, int cap)
+{
+    out[0] = 0;
+    if (cap <= 0 || p < 0x100000000ULL || p >= 0x0000800000000000ULL) return;
+    long ps = sysconf(_SC_PAGESIZE); if (ps <= 0) ps = 4096;
+    uintptr_t pg = (uintptr_t)p & ~((uintptr_t)ps - 1);
+    unsigned char vec;
+    if (mincore((void*)pg, (size_t)ps, &vec) != 0) return;
+    int k = 0, page_left = (int)(ps - ((uintptr_t)p - pg));
+    for (; k < cap - 1 && k < page_left; k++)
+    {
+        unsigned char c = ((const unsigned char*)(uintptr_t)p)[k];
+        if (!c) break;
+        out[k] = c >= 32 && c < 127 ? (char)c : '?';
+    }
+    out[k] = 0;
+}
 static u64 core_sys;
 // every 10 s: how many channels FMOD is mixing (shows sound is really playing)
 static void* fmod_monitor(void* p)
@@ -214,12 +234,7 @@ static void real_handler(void* emu, void* data)
     if (r->calls++ == 0 || trace_fmod || (res != 0 && r->calls < 20 && strstr(r->name, "IsValid") == NULL))
     {
         char str[48] = "";
-        if (res != 0 && x[1] > 0x10000)
-        {
-            const unsigned char* p = (const unsigned char*)x[1]; int k = 0;
-            for (; k < 40 && p[k]; k++) str[k] = p[k] >= 32 && p[k] < 127 ? p[k] : '?';
-            str[k] = 0;
-        }
+        if (res != 0) safe_cstr(x[1], str, sizeof str);
         LOG("[fmod] %s(%llx, %llx, %llx) = %d %s", r->name, (unsigned long long)x[0], (unsigned long long)x[1], (unsigned long long)x[2], res, str);
     }
     g[0] = (uint32_t)ret[0];
@@ -257,9 +272,27 @@ static void steam_handler(void* emu, void* data)
     g[0] = ret;
 }
 
+// ---- DualSense: the Windows-only native library is absent; answer "no controllers" so the game doesn't throw
+// (DualSenseUnity.NativeMethods is called every frame; each missing-DLL exception was logged and cost CPU) ----
+#define FAKE_DS 0x7f00f0d10000ull
+static void ds_handler(void* emu, void* data)
+{
+    stub_t* s = data; u64* g = bx_emu_gpr(emu); const char* n = s->name;
+    if (!s->logged) { s->logged = 1; LOG("[dsstub] %s", n); }
+    u64 ret = 0;
+    // ControllerInputState (0xE8 bytes) comes back through the hidden return pointer in the first argument (x64 ABI).
+    if (!strcmp(n, "GetControllerInputState"))
+    {
+        u64 p = g[1];
+        if (p) { memset((void*)p, 0, 0xE8); ret = p; }
+    }
+    g[0] = ret;
+}
+
 static u64 dll_hook(const char* name)
 {
     if (!strncasecmp(name, "steam_api", 9)) { LOG("[steamstub] LoadLibrary(%s) -> dummy Steam", name); return FAKE_STEAM; }
+    if (!strncasecmp(name, "DualSenseWindowsNative", 22)) { LOG("[dsstub] LoadLibrary(%s) -> no controllers", name); return FAKE_DS; }
     if (strncasecmp(name, "fmod", 4)) return 0;
     LOG("[fmodstub] LoadLibrary(%s) -> %s", name, h_studio ? "FMOD for arm64" : "silent FMOD");
     return FAKE_MOD;
@@ -270,6 +303,11 @@ static u64 proc_hook(u64 mod, const char* name)
     {
         stub_t* s = calloc(1, sizeof *s); snprintf(s->name, sizeof s->name, "%s", name);
         return (u64)bx_bridge_cb(steam_handler, s, s->name);
+    }
+    if (mod == FAKE_DS)
+    {
+        stub_t* s = calloc(1, sizeof *s); snprintf(s->name, sizeof s->name, "%s", name);
+        return (u64)bx_bridge_cb(ds_handler, s, s->name);
     }
     if (mod != FAKE_MOD) return 0;
     if (h_studio) { u64 p = real_proc(name); if (p) return p; }

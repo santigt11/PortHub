@@ -309,6 +309,7 @@ class ShaderJob:
                 glsl = fix_shadow_caster(glsl)
                 glsl = match_interpolation(glsl)
                 if pf['m_Name'] == COLLECTOR: glsl = fix_shadow_collector(glsl)
+                glsl = fix_grab_uv(glsl)
                 refl = json.load(open(pre + '.json'))
                 params = gles_params(refl, glsl.decode('utf-8', 'replace'))
                 if params not in param_ix: param_ix[params] = len(entries); entries.append(params)
@@ -395,6 +396,23 @@ def fix_shadow_caster(glsl):
     vs, n = SHADOW_PANCAKE.subn(rb'= max(-\1.w, \2);', vs)
     if n != 1: print('  warning: shadow caster depth clamp not found once (%d)' % n)
     return glsl[:v0] + vs + glsl[v1:]
+
+
+# GrabPass/screen UVs compiled for D3D use ComputeGrabScreenPos, which scales Y by -1 when UNITY_UV_STARTS_AT_TOP
+# is set (baked at compile time). On GL that samples the grabbed picture upside down: BlendModes' Grab/UnifiedGrab
+# shaders compute it in the fragment, Sprite Color FX and BlendModes' Extra shaders in the vertex, and the
+# glass/refraction variants flip a ComputeScreenPos result with (1, -1) + (0, 1). Only shaders that sample the
+# grab texture (_GrabTexture, or BlendModes' shared _BmSharedGT) are touched.
+GRAB_FLIP_FRAG = re.compile(rb'(\w+)\.z = \(-\1\.y\) \* 0\.5 \+ 1\.0;')
+GRAB_FLIP_VERT = re.compile(rb'(\w+)\.xy = (\w+)\.xy \* vec2\(1\.0, -1\.0\) \+ \2\.ww;')
+GRAB_FLIP_SCREEN = re.compile(rb'(\w+)\.xy = (vs_TEXCOORD\d+)\.xy \* vec2\(1\.0, -1\.0\) \+ vec2\(0\.0, 1\.0\);')
+
+
+def fix_grab_uv(glsl):
+    if b'_GrabTexture' not in glsl and b'_BmSharedGT' not in glsl: return glsl
+    glsl = GRAB_FLIP_FRAG.sub(rb'\1.z = \1.y * 0.5;', glsl)
+    glsl = GRAB_FLIP_VERT.sub(rb'\1.xy = \2.xy * vec2(1.0, 1.0) + \2.ww;', glsl)
+    return GRAB_FLIP_SCREEN.sub(rb'\1.xy = \2.xy;', glsl)
 
 
 # The screen-space shadow pass compiled for D3D also assumes reversed depth in two places: an orthographic

@@ -660,6 +660,7 @@ static partial class Gles3
                     glsl = FixShadowCaster(glsl);
                     glsl = MatchInterpolation(glsl);
                     if (name == COLLECTOR) glsl = FixShadowCollector(glsl);
+                    glsl = FixGrabUv(glsl);
                     using var refl = JsonDocument.Parse(File.ReadAllBytes(pre + ".json"));
                     var prm = GlesParams(refl.RootElement, Encoding.UTF8.GetString(glsl));
                     var pk = Convert.ToBase64String(prm);
@@ -801,6 +802,26 @@ static partial class Gles3
             any = true;
         }
         return any ? Bin(s[..v0] + vs + fs) : glsl;
+    }
+
+    // GrabPass/screen UVs compiled for D3D use ComputeGrabScreenPos, which scales Y by -1 when
+    // UNITY_UV_STARTS_AT_TOP is set (baked at compile time). On GL that samples the grabbed picture upside down:
+    // BlendModes' Grab/UnifiedGrab shaders compute it in the fragment (ndc.y = (clip.y/w + 1) * 0.5, then
+    // 1 - ndc.y), Sprite Color FX and BlendModes' Extra shaders in the vertex (clip.xy * (1, -1) + w), and the
+    // glass/refraction variants flip a ComputeScreenPos result with (1, -1) + (0, 1). Only shaders that sample
+    // the grab texture (_GrabTexture, or BlendModes' shared _BmSharedGT) are touched.
+    static readonly Regex GrabFlipFrag = new(@"(\w+)\.z = \(-\1\.y\) \* 0\.5 \+ 1\.0;");
+    static readonly Regex GrabFlipVert = new(@"(\w+)\.xy = (\w+)\.xy \* vec2\(1\.0, -1\.0\) \+ \2\.ww;");
+    static readonly Regex GrabFlipScreen = new(@"(\w+)\.xy = (vs_TEXCOORD\d+)\.xy \* vec2\(1\.0, -1\.0\) \+ vec2\(0\.0, 1\.0\);");
+
+    static byte[] FixGrabUv(byte[] glsl)
+    {
+        var s = Txt(glsl);
+        if (!s.Contains("_GrabTexture") && !s.Contains("_BmSharedGT")) return glsl;
+        s = GrabFlipFrag.Replace(s, "${1}.z = ${1}.y * 0.5;");
+        s = GrabFlipVert.Replace(s, "${1}.xy = ${2}.xy * vec2(1.0, 1.0) + ${2}.ww;");
+        s = GrabFlipScreen.Replace(s, "${1}.xy = ${2}.xy;");
+        return Bin(s);
     }
 
     // The screen-space shadow pass compiled for D3D also assumes reversed depth: an orthographic camera's depth is

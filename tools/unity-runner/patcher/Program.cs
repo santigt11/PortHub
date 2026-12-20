@@ -28,7 +28,9 @@ switch (mode)
 var src = args[1];
 var resolver = new TokenResolver();
 resolver.AddSearchDirectory(src);
-var rp = new ReaderParameters { AssemblyResolver = resolver, ReadingMode = ReadingMode.Immediate };
+// Deferred, not Immediate: Immediate reads security declarations while loading the assembly, and parsing their
+// type names asks the assembly's public key token (SHA-1 before Tokens.Fix can fill it in; see Tokens.cs).
+var rp = new ReaderParameters { AssemblyResolver = resolver, ReadingMode = ReadingMode.Deferred };
 var skip = new[] { "mscorlib", "System", "Mono.", "UnityEngine", "Boo.", "UnityScript" };
 
 if (mode == "survey")
@@ -97,7 +99,7 @@ if (mode == "patch")
     MethodDefinition? inputRegister = null;
     if (inputFile != null)
     {
-        inputRegister = AssemblyDefinition.ReadAssembly(inputFile, rp).MainModule.GetType("PortHub.AndroidInput.AndroidGamepad")?.Methods.FirstOrDefault(m => m.Name == "Register");
+        inputRegister = Tokens.Fix(AssemblyDefinition.ReadAssembly(inputFile, rp)).MainModule.GetType("PortHub.AndroidInput.AndroidGamepad")?.Methods.FirstOrDefault(m => m.Name == "Register");
         if (inputRegister == null) throw new Exception("PortHub.AndroidInput.AndroidGamepad.Register not found in " + inputFile);
         File.Copy(inputFile, Path.Combine(dst, "PortHub.AndroidInput.dll"), true);
     }
@@ -710,6 +712,7 @@ static int Shims(ModuleDefinition mod)
     var getSetRes = FindCall("UnityEngine.Screen", "SetResolution");
     var getCurRes = FindCall("UnityEngine.Screen", "get_currentResolution");
     bool padKeys = Environment.GetEnvironmentVariable("PATCH_PADKEYS") == "1" && (FindCall("UnityEngine.Input", "GetKey") ?? FindCall("UnityEngine.Input", "GetKeyDown")) != null;
+    var resHeights = (Environment.GetEnvironmentVariable("PATCH_RESOLUTIONS") ?? "").Split(',', StringSplitOptions.RemoveEmptyEntries).Select(int.Parse).ToList();
     var getVsync = FindCall("UnityEngine.QualitySettings", "set_vSyncCount");
     var getFps = FindCall("UnityEngine.Application", "set_targetFrameRate");
     if (getTypes == null && getRes == null && getSetRes == null && getCurRes == null && getVsync == null && getFps == null && !padKeys) return 0;
@@ -793,54 +796,158 @@ static int Shims(ModuleDefinition mod)
         var screen = getRes.DeclaringType.Resolve();
         var cur = mod.ImportReference(screen.Methods.First(x => x.Name == "get_currentResolution"));
         var resT = getRes.ReturnType; // Resolution[]
-        var m = new MethodDefinition("Resolutions", MethodAttributes.Public | MethodAttributes.Static | MethodAttributes.HideBySig, resT);
-        host.Methods.Add(m);
-        var b = m.Body; var v = new VariableDefinition(resT); b.Variables.Add(v);
-        var il = b.GetILProcessor(); var ok = il.Create(OpCodes.Nop);
-        il.Emit(OpCodes.Call, getRes); il.Emit(OpCodes.Stloc, v);
-        il.Emit(OpCodes.Ldloc, v); il.Emit(OpCodes.Ldlen); il.Emit(OpCodes.Brtrue, ok);
-        il.Emit(OpCodes.Ldc_I4_1); il.Emit(OpCodes.Newarr, ((ArrayType)resT).ElementType); il.Emit(OpCodes.Stloc, v);
-        il.Emit(OpCodes.Ldloc, v); il.Emit(OpCodes.Ldc_I4_0); il.Emit(OpCodes.Call, cur); il.Emit(OpCodes.Stelem_Any, ((ArrayType)resT).ElementType);
-        il.Append(ok);
-        // Android reports display modes in the panel's natural orientation: handhelds with portrait panels (Retroid
-        // Pocket 5: 1080x1920) list only portrait sizes, and a game that applies one gets a portrait surface squeezed
-        // into the landscape screen. Turn every entry landscape.
         var elT = ((ArrayType)resT).ElementType;
         var resDef = elT.Resolve();
         var getW = mod.ImportReference(resDef.Methods.First(x => x.Name == "get_width")); var setW = mod.ImportReference(resDef.Methods.First(x => x.Name == "set_width"));
         var getH = mod.ImportReference(resDef.Methods.First(x => x.Name == "get_height")); var setH = mod.ImportReference(resDef.Methods.First(x => x.Name == "set_height"));
-        var vI = new VariableDefinition(mod.TypeSystem.Int32); var vT = new VariableDefinition(mod.TypeSystem.Int32);
-        b.Variables.Add(vI); b.Variables.Add(vT); b.InitLocals = true;
-        var cond = il.Create(OpCodes.Ldloc, vI); var body = il.Create(OpCodes.Ldloc, v); var next = il.Create(OpCodes.Ldloc, vI);
-        il.Emit(OpCodes.Ldc_I4_0); il.Emit(OpCodes.Stloc, vI); il.Emit(OpCodes.Br, cond);
-        il.Append(body); il.Emit(OpCodes.Ldloc, vI); il.Emit(OpCodes.Ldelema, elT); il.Emit(OpCodes.Call, getW);
-        il.Emit(OpCodes.Ldloc, v); il.Emit(OpCodes.Ldloc, vI); il.Emit(OpCodes.Ldelema, elT); il.Emit(OpCodes.Call, getH);
-        il.Emit(OpCodes.Bge, next);
-        il.Emit(OpCodes.Ldloc, v); il.Emit(OpCodes.Ldloc, vI); il.Emit(OpCodes.Ldelema, elT); il.Emit(OpCodes.Call, getW); il.Emit(OpCodes.Stloc, vT);
-        il.Emit(OpCodes.Ldloc, v); il.Emit(OpCodes.Ldloc, vI); il.Emit(OpCodes.Ldelema, elT);
-        il.Emit(OpCodes.Ldloc, v); il.Emit(OpCodes.Ldloc, vI); il.Emit(OpCodes.Ldelema, elT); il.Emit(OpCodes.Call, getH); il.Emit(OpCodes.Call, setW);
-        il.Emit(OpCodes.Ldloc, v); il.Emit(OpCodes.Ldloc, vI); il.Emit(OpCodes.Ldelema, elT); il.Emit(OpCodes.Ldloc, vT); il.Emit(OpCodes.Call, setH);
-        il.Append(next); il.Emit(OpCodes.Ldc_I4_1); il.Emit(OpCodes.Add); il.Emit(OpCodes.Stloc, vI);
-        il.Append(cond); il.Emit(OpCodes.Ldloc, v); il.Emit(OpCodes.Ldlen); il.Emit(OpCodes.Conv_I4); il.Emit(OpCodes.Blt, body);
-        // Android offers only the native size. Add 720p and 900p of the same shape (lowest first: games treat the last
-        // entry as the highest), so a game's resolution option can trade sharpness for speed.
-        var vNew = new VariableDefinition(resT); b.Variables.Add(vNew);
-        var done = il.Create(OpCodes.Ldloc, v);
-        il.Emit(OpCodes.Ldloc, v); il.Emit(OpCodes.Ldlen); il.Emit(OpCodes.Conv_I4); il.Emit(OpCodes.Ldc_I4_1); il.Emit(OpCodes.Bne_Un, done);
-        il.Emit(OpCodes.Ldloc, v); il.Emit(OpCodes.Ldc_I4_0); il.Emit(OpCodes.Ldelema, elT); il.Emit(OpCodes.Call, getH); il.Emit(OpCodes.Ldc_I4, 901); il.Emit(OpCodes.Blt, done);
-        il.Emit(OpCodes.Ldc_I4_3); il.Emit(OpCodes.Newarr, elT); il.Emit(OpCodes.Stloc, vNew);
-        il.Emit(OpCodes.Ldloc, vNew); il.Emit(OpCodes.Ldc_I4_2); il.Emit(OpCodes.Ldloc, v); il.Emit(OpCodes.Ldc_I4_0); il.Emit(OpCodes.Ldelem_Any, elT); il.Emit(OpCodes.Stelem_Any, elT);
-        foreach (var (k, hh) in new[] { (0, 720), (1, 900) })
+        var curDef = cur.Resolve();
+        var m = new MethodDefinition("Resolutions", MethodAttributes.Public | MethodAttributes.Static | MethodAttributes.HideBySig, resT);
+        host.Methods.Add(m);
+        var b = m.Body; b.InitLocals = true;
+        var il = b.GetILProcessor();
+        if (resHeights.Count == 0)
         {
-            il.Emit(OpCodes.Ldloc, vNew); il.Emit(OpCodes.Ldc_I4, k); il.Emit(OpCodes.Ldloc, v); il.Emit(OpCodes.Ldc_I4_0); il.Emit(OpCodes.Ldelem_Any, elT); il.Emit(OpCodes.Stelem_Any, elT);
-            il.Emit(OpCodes.Ldloc, vNew); il.Emit(OpCodes.Ldc_I4, k); il.Emit(OpCodes.Ldelema, elT);
-            il.Emit(OpCodes.Ldloc, v); il.Emit(OpCodes.Ldc_I4_0); il.Emit(OpCodes.Ldelema, elT); il.Emit(OpCodes.Call, getW); il.Emit(OpCodes.Ldc_I4, hh); il.Emit(OpCodes.Mul);
-            il.Emit(OpCodes.Ldloc, v); il.Emit(OpCodes.Ldc_I4_0); il.Emit(OpCodes.Ldelema, elT); il.Emit(OpCodes.Call, getH); il.Emit(OpCodes.Div);
-            il.Emit(OpCodes.Ldc_I4, ~1); il.Emit(OpCodes.And); il.Emit(OpCodes.Call, setW);
-            il.Emit(OpCodes.Ldloc, vNew); il.Emit(OpCodes.Ldc_I4, k); il.Emit(OpCodes.Ldelema, elT); il.Emit(OpCodes.Ldc_I4, hh); il.Emit(OpCodes.Call, setH);
+            var v = new VariableDefinition(resT); b.Variables.Add(v);
+            var ok = il.Create(OpCodes.Nop);
+            il.Emit(OpCodes.Call, getRes); il.Emit(OpCodes.Stloc, v);
+            il.Emit(OpCodes.Ldloc, v); il.Emit(OpCodes.Ldlen); il.Emit(OpCodes.Brtrue, ok);
+            il.Emit(OpCodes.Ldc_I4_1); il.Emit(OpCodes.Newarr, elT); il.Emit(OpCodes.Stloc, v);
+            il.Emit(OpCodes.Ldloc, v); il.Emit(OpCodes.Ldc_I4_0); il.Emit(OpCodes.Call, cur); il.Emit(OpCodes.Stelem_Any, elT);
+            il.Append(ok);
+            // Android reports display modes in the panel's natural orientation: handhelds with portrait panels (Retroid
+            // Pocket 5: 1080x1920) list only portrait sizes, and a game that applies one gets a portrait surface squeezed
+            // into the landscape screen. Turn every entry landscape.
+            var vI = new VariableDefinition(mod.TypeSystem.Int32); var vT = new VariableDefinition(mod.TypeSystem.Int32);
+            b.Variables.Add(vI); b.Variables.Add(vT);
+            var cond = il.Create(OpCodes.Ldloc, vI); var body = il.Create(OpCodes.Ldloc, v); var next = il.Create(OpCodes.Ldloc, vI);
+            il.Emit(OpCodes.Ldc_I4_0); il.Emit(OpCodes.Stloc, vI); il.Emit(OpCodes.Br, cond);
+            il.Append(body); il.Emit(OpCodes.Ldloc, vI); il.Emit(OpCodes.Ldelema, elT); il.Emit(OpCodes.Call, getW);
+            il.Emit(OpCodes.Ldloc, v); il.Emit(OpCodes.Ldloc, vI); il.Emit(OpCodes.Ldelema, elT); il.Emit(OpCodes.Call, getH);
+            il.Emit(OpCodes.Bge, next);
+            il.Emit(OpCodes.Ldloc, v); il.Emit(OpCodes.Ldloc, vI); il.Emit(OpCodes.Ldelema, elT); il.Emit(OpCodes.Call, getW); il.Emit(OpCodes.Stloc, vT);
+            il.Emit(OpCodes.Ldloc, v); il.Emit(OpCodes.Ldloc, vI); il.Emit(OpCodes.Ldelema, elT);
+            il.Emit(OpCodes.Ldloc, v); il.Emit(OpCodes.Ldloc, vI); il.Emit(OpCodes.Ldelema, elT); il.Emit(OpCodes.Call, getH); il.Emit(OpCodes.Call, setW);
+            il.Emit(OpCodes.Ldloc, v); il.Emit(OpCodes.Ldloc, vI); il.Emit(OpCodes.Ldelema, elT); il.Emit(OpCodes.Ldloc, vT); il.Emit(OpCodes.Call, setH);
+            il.Append(next); il.Emit(OpCodes.Ldc_I4_1); il.Emit(OpCodes.Add); il.Emit(OpCodes.Stloc, vI);
+            il.Append(cond); il.Emit(OpCodes.Ldloc, v); il.Emit(OpCodes.Ldlen); il.Emit(OpCodes.Conv_I4); il.Emit(OpCodes.Blt, body);
+            // Android usually offers only the native size, often once per refresh rate (a 120 Hz panel lists 60 Hz and
+            // 120 Hz for the same 2340x1080). If every entry has the same landscape size and is 1080p or taller, add
+            // 720p and 900p copies of that shape for each refresh rate (lowest resolution first), keeping the native
+            // entries last, so a game's resolution option can trade sharpness for speed and still pick its refresh
+            // rate. Displays offering several genuine resolutions are left as they are.
+            var vNew = new VariableDefinition(resT); b.Variables.Add(vNew);
+            var vBaseW = new VariableDefinition(mod.TypeSystem.Int32); var vBaseH = new VariableDefinition(mod.TypeSystem.Int32);
+            var vN = new VariableDefinition(mod.TypeSystem.Int32); var vIdx = new VariableDefinition(mod.TypeSystem.Int32);
+            b.Variables.Add(vBaseW); b.Variables.Add(vBaseH); b.Variables.Add(vN); b.Variables.Add(vIdx);
+            var done = il.Create(OpCodes.Ldloc, v);
+            il.Emit(OpCodes.Ldloc, v); il.Emit(OpCodes.Ldc_I4_0); il.Emit(OpCodes.Ldelema, elT); il.Emit(OpCodes.Call, getW); il.Emit(OpCodes.Stloc, vBaseW);
+            il.Emit(OpCodes.Ldloc, v); il.Emit(OpCodes.Ldc_I4_0); il.Emit(OpCodes.Ldelema, elT); il.Emit(OpCodes.Call, getH); il.Emit(OpCodes.Stloc, vBaseH);
+            il.Emit(OpCodes.Ldloc, vBaseH); il.Emit(OpCodes.Ldc_I4, 901); il.Emit(OpCodes.Blt, done);
+            var checkCond = il.Create(OpCodes.Ldloc, vIdx);
+            var checkBody = il.Create(OpCodes.Nop);
+            var checkNext = il.Create(OpCodes.Ldloc, vIdx);
+            var build = il.Create(OpCodes.Nop);
+            il.Emit(OpCodes.Ldc_I4_1); il.Emit(OpCodes.Stloc, vIdx); il.Emit(OpCodes.Br, checkCond);
+            il.Append(checkBody);
+            il.Emit(OpCodes.Ldloc, v); il.Emit(OpCodes.Ldloc, vIdx); il.Emit(OpCodes.Ldelema, elT); il.Emit(OpCodes.Call, getW);
+            il.Emit(OpCodes.Ldloc, vBaseW); il.Emit(OpCodes.Bne_Un, done);
+            il.Emit(OpCodes.Ldloc, v); il.Emit(OpCodes.Ldloc, vIdx); il.Emit(OpCodes.Ldelema, elT); il.Emit(OpCodes.Call, getH);
+            il.Emit(OpCodes.Ldloc, vBaseH); il.Emit(OpCodes.Bne_Un, done);
+            il.Append(checkNext); il.Emit(OpCodes.Ldc_I4_1); il.Emit(OpCodes.Add); il.Emit(OpCodes.Stloc, vIdx);
+            il.Append(checkCond); il.Emit(OpCodes.Ldloc, v); il.Emit(OpCodes.Ldlen); il.Emit(OpCodes.Conv_I4); il.Emit(OpCodes.Blt, checkBody);
+            il.Append(build);
+            il.Emit(OpCodes.Ldloc, v); il.Emit(OpCodes.Ldlen); il.Emit(OpCodes.Conv_I4); il.Emit(OpCodes.Ldc_I4_3); il.Emit(OpCodes.Mul);
+            il.Emit(OpCodes.Newarr, elT); il.Emit(OpCodes.Stloc, vNew);
+            il.Emit(OpCodes.Ldc_I4_0); il.Emit(OpCodes.Stloc, vN);
+            foreach (var hh in new[] { 720, 900 })
+            {
+                var hCond = il.Create(OpCodes.Ldloc, vIdx);
+                var hBody = il.Create(OpCodes.Nop);
+                var hNext = il.Create(OpCodes.Ldloc, vIdx);
+                il.Emit(OpCodes.Ldc_I4_0); il.Emit(OpCodes.Stloc, vIdx); il.Emit(OpCodes.Br, hCond);
+                il.Append(hBody);
+                il.Emit(OpCodes.Ldloc, vNew); il.Emit(OpCodes.Ldloc, vN); il.Emit(OpCodes.Ldloc, v); il.Emit(OpCodes.Ldloc, vIdx); il.Emit(OpCodes.Ldelem_Any, elT); il.Emit(OpCodes.Stelem_Any, elT);
+                il.Emit(OpCodes.Ldloc, vNew); il.Emit(OpCodes.Ldloc, vN); il.Emit(OpCodes.Ldelema, elT);
+                il.Emit(OpCodes.Ldloc, vBaseW); il.Emit(OpCodes.Ldc_I4, hh); il.Emit(OpCodes.Mul);
+                il.Emit(OpCodes.Ldloc, vBaseH); il.Emit(OpCodes.Div); il.Emit(OpCodes.Ldc_I4, ~1); il.Emit(OpCodes.And); il.Emit(OpCodes.Call, setW);
+                il.Emit(OpCodes.Ldloc, vNew); il.Emit(OpCodes.Ldloc, vN); il.Emit(OpCodes.Ldelema, elT); il.Emit(OpCodes.Ldc_I4, hh); il.Emit(OpCodes.Call, setH);
+                il.Emit(OpCodes.Ldloc, vN); il.Emit(OpCodes.Ldc_I4_1); il.Emit(OpCodes.Add); il.Emit(OpCodes.Stloc, vN);
+                il.Append(hNext); il.Emit(OpCodes.Ldc_I4_1); il.Emit(OpCodes.Add); il.Emit(OpCodes.Stloc, vIdx);
+                il.Append(hCond); il.Emit(OpCodes.Ldloc, v); il.Emit(OpCodes.Ldlen); il.Emit(OpCodes.Conv_I4); il.Emit(OpCodes.Blt, hBody);
+            }
+            {
+                var nCond = il.Create(OpCodes.Ldloc, vIdx);
+                var nBody = il.Create(OpCodes.Nop);
+                var nNext = il.Create(OpCodes.Ldloc, vIdx);
+                il.Emit(OpCodes.Ldc_I4_0); il.Emit(OpCodes.Stloc, vIdx); il.Emit(OpCodes.Br, nCond);
+                il.Append(nBody);
+                il.Emit(OpCodes.Ldloc, vNew); il.Emit(OpCodes.Ldloc, vN); il.Emit(OpCodes.Ldloc, v); il.Emit(OpCodes.Ldloc, vIdx); il.Emit(OpCodes.Ldelem_Any, elT); il.Emit(OpCodes.Stelem_Any, elT);
+                il.Emit(OpCodes.Ldloc, vN); il.Emit(OpCodes.Ldc_I4_1); il.Emit(OpCodes.Add); il.Emit(OpCodes.Stloc, vN);
+                il.Append(nNext); il.Emit(OpCodes.Ldc_I4_1); il.Emit(OpCodes.Add); il.Emit(OpCodes.Stloc, vIdx);
+                il.Append(nCond); il.Emit(OpCodes.Ldloc, v); il.Emit(OpCodes.Ldlen); il.Emit(OpCodes.Conv_I4); il.Emit(OpCodes.Blt, nBody);
+            }
+            il.Emit(OpCodes.Ldloc, vNew); il.Emit(OpCodes.Stloc, v);
+            il.Append(done); il.Emit(OpCodes.Ret);
         }
-        il.Emit(OpCodes.Ldloc, vNew); il.Emit(OpCodes.Stloc, v);
-        il.Append(done); il.Emit(OpCodes.Ret);
+        else
+        {
+            // PATCH_RESOLUTIONS: fixed heights (in order), widths matching the device's aspect ratio.
+            var displayT = screen.Module.GetType("UnityEngine.Display");
+            var getMain = displayT?.Methods.FirstOrDefault(x => x.Name == "get_main");
+            var getSysW = displayT?.Methods.FirstOrDefault(x => x.Name == "get_systemWidth");
+            var getSysH = displayT?.Methods.FirstOrDefault(x => x.Name == "get_systemHeight");
+            var vi = new VariableDefinition(resT); var vl = new VariableDefinition(mod.TypeSystem.Int32); var vs = new VariableDefinition(mod.TypeSystem.Int32);
+            var vt = new VariableDefinition(mod.TypeSystem.Int32); var vr = new VariableDefinition(elT); var vwid = new VariableDefinition(mod.TypeSystem.Int32);
+            var vnew = new VariableDefinition(resT);
+            foreach (var v0 in new[] { vi, vl, vs, vt, vr, vwid, vnew }) b.Variables.Add(v0);
+            il.Emit(OpCodes.Call, getRes); il.Emit(OpCodes.Stloc, vi);
+            il.Emit(OpCodes.Ldloc, vi); il.Emit(OpCodes.Ldlen); var haveRes = il.Create(OpCodes.Nop); il.Emit(OpCodes.Brtrue, haveRes);
+            il.Emit(OpCodes.Ldc_I4_1); il.Emit(OpCodes.Newarr, elT); il.Emit(OpCodes.Stloc, vi);
+            il.Emit(OpCodes.Ldloc, vi); il.Emit(OpCodes.Ldc_I4_0); il.Emit(OpCodes.Call, cur); il.Emit(OpCodes.Stelem_Any, elT);
+            il.Append(haveRes);
+            // Normalize template (vi[0]) to landscape.
+            il.Emit(OpCodes.Ldloc, vi); il.Emit(OpCodes.Ldc_I4_0); il.Emit(OpCodes.Ldelema, elT); il.Emit(OpCodes.Call, getW); il.Emit(OpCodes.Stloc, vt);
+            il.Emit(OpCodes.Ldloc, vi); il.Emit(OpCodes.Ldc_I4_0); il.Emit(OpCodes.Ldelema, elT); il.Emit(OpCodes.Call, getH); il.Emit(OpCodes.Stloc, vwid);
+            var noSwapT = il.Create(OpCodes.Nop);
+            il.Emit(OpCodes.Ldloc, vt); il.Emit(OpCodes.Ldloc, vwid); il.Emit(OpCodes.Bge, noSwapT);
+            il.Emit(OpCodes.Ldloc, vi); il.Emit(OpCodes.Ldc_I4_0); il.Emit(OpCodes.Ldelema, elT); il.Emit(OpCodes.Ldloc, vwid); il.Emit(OpCodes.Call, setW);
+            il.Emit(OpCodes.Ldloc, vi); il.Emit(OpCodes.Ldc_I4_0); il.Emit(OpCodes.Ldelema, elT); il.Emit(OpCodes.Ldloc, vt); il.Emit(OpCodes.Call, setH);
+            il.Append(noSwapT);
+            // Default aspect from template: long side vl, short side vs.
+            il.Emit(OpCodes.Ldloc, vi); il.Emit(OpCodes.Ldc_I4_0); il.Emit(OpCodes.Ldelema, elT); il.Emit(OpCodes.Call, getW); il.Emit(OpCodes.Stloc, vl);
+            il.Emit(OpCodes.Ldloc, vi); il.Emit(OpCodes.Ldc_I4_0); il.Emit(OpCodes.Ldelema, elT); il.Emit(OpCodes.Call, getH); il.Emit(OpCodes.Stloc, vs);
+            if (getMain != null && getSysW != null && getSysH != null)
+            {
+                var afterDisplay = il.Create(OpCodes.Nop);
+                il.Emit(OpCodes.Call, mod.ImportReference(getMain)); il.Emit(OpCodes.Callvirt, mod.ImportReference(getSysW)); il.Emit(OpCodes.Stloc, vt);
+                il.Emit(OpCodes.Call, mod.ImportReference(getMain)); il.Emit(OpCodes.Callvirt, mod.ImportReference(getSysH)); il.Emit(OpCodes.Stloc, vwid);
+                il.Emit(OpCodes.Ldloc, vt); il.Emit(OpCodes.Ldc_I4_0); il.Emit(OpCodes.Ble, afterDisplay);
+                il.Emit(OpCodes.Ldloc, vwid); il.Emit(OpCodes.Ldc_I4_0); il.Emit(OpCodes.Ble, afterDisplay);
+                var wIsLong = il.Create(OpCodes.Nop);
+                il.Emit(OpCodes.Ldloc, vt); il.Emit(OpCodes.Ldloc, vwid); il.Emit(OpCodes.Bgt, wIsLong);
+                // vt <= vwid: portrait natural orientation (width short)
+                il.Emit(OpCodes.Ldloc, vwid); il.Emit(OpCodes.Stloc, vl);
+                il.Emit(OpCodes.Ldloc, vt); il.Emit(OpCodes.Stloc, vs);
+                il.Emit(OpCodes.Br, afterDisplay);
+                il.Append(wIsLong);
+                il.Emit(OpCodes.Ldloc, vt); il.Emit(OpCodes.Stloc, vl);
+                il.Emit(OpCodes.Ldloc, vwid); il.Emit(OpCodes.Stloc, vs);
+                il.Append(afterDisplay);
+            }
+            il.Emit(OpCodes.Ldc_I4, resHeights.Count); il.Emit(OpCodes.Newarr, elT); il.Emit(OpCodes.Stloc, vnew);
+            for (int k = 0; k < resHeights.Count; k++)
+            {
+                int hh = resHeights[k];
+                il.Emit(OpCodes.Ldloc, vi); il.Emit(OpCodes.Ldc_I4_0); il.Emit(OpCodes.Ldelem_Any, elT); il.Emit(OpCodes.Stloc, vr);
+                il.Emit(OpCodes.Ldloc, vl); il.Emit(OpCodes.Conv_I8); il.Emit(OpCodes.Ldc_I4, hh); il.Emit(OpCodes.Conv_I8); il.Emit(OpCodes.Mul);
+                il.Emit(OpCodes.Ldloc, vs); il.Emit(OpCodes.Conv_I8); il.Emit(OpCodes.Div); il.Emit(OpCodes.Conv_I4); il.Emit(OpCodes.Ldc_I4, -2); il.Emit(OpCodes.And);
+                il.Emit(OpCodes.Stloc, vt);
+                il.Emit(OpCodes.Ldloc, vnew); il.Emit(OpCodes.Ldc_I4, k); il.Emit(OpCodes.Ldloc, vr); il.Emit(OpCodes.Stelem_Any, elT);
+                il.Emit(OpCodes.Ldloc, vnew); il.Emit(OpCodes.Ldc_I4, k); il.Emit(OpCodes.Ldelema, elT); il.Emit(OpCodes.Ldloc, vt); il.Emit(OpCodes.Call, setW);
+                il.Emit(OpCodes.Ldloc, vnew); il.Emit(OpCodes.Ldc_I4, k); il.Emit(OpCodes.Ldelema, elT); il.Emit(OpCodes.Ldc_I4, hh); il.Emit(OpCodes.Call, setH);
+            }
+            il.Emit(OpCodes.Ldloc, vnew); il.Emit(OpCodes.Ret);
+        }
         redirect["UnityEngine.Screen::get_resolutions"] = m;
     }
     // Screen.currentResolution is portrait on the same handhelds (games fall back to it when no resolution is saved).
@@ -864,6 +971,53 @@ static int Shims(ModuleDefinition mod)
     // PATCH_FPS=60: Android players run at 30 fps unless the game sets a target; desktop games leave it unlimited.
     // Wherever the game sets its vsync option the target is set too (it only counts while vsync is off).
     // A frame rate limit from PortHub (PORTHUB_FPS) goes before that and before what the game asks for.
+    //
+    // On Android, Application.targetFrameRate = -1 (what games set with vsync on, e.g. Silksong) keeps the mobile
+    // default of 30 fps instead of following the display as it does on desktop. Translate a target <= 0 to the
+    // display's current refresh rate (Unity 6's refreshRateRatio, or the older refreshRate), so vsync on runs at
+    // 60/120 Hz instead of 30 fps. Without a usable refresh rate, PATCH_FPS is the fallback.
+    MethodDefinition? refreshRateShim = null;
+    {
+        var screenDef = (getCurRes ?? getRes)?.DeclaringType.Resolve();
+        if (screenDef == null && getFps != null) try { screenDef = new TypeReference("UnityEngine", "Screen", mod, getFps.DeclaringType.Scope).Resolve(); } catch { }
+        var curRes = screenDef?.Methods.FirstOrDefault(x => x.Name == "get_currentResolution" && x.Parameters.Count == 0);
+        var resDef = curRes?.ReturnType.Resolve();
+        MethodReference? ratio = null, value = null, plain = null;
+        var ratioDef = resDef?.Methods.FirstOrDefault(x => x.Name == "get_refreshRateRatio" && x.Parameters.Count == 0);
+        if (ratioDef != null)
+        {
+            var valDef = ratioDef.ReturnType.Resolve()?.Methods.FirstOrDefault(x => x.Name == "get_value" && x.Parameters.Count == 0);
+            if (valDef != null) { ratio = mod.ImportReference(ratioDef); value = mod.ImportReference(valDef); }
+        }
+        if (ratio == null)
+        {
+            var plainDef = resDef?.Methods.FirstOrDefault(x => x.Name == "get_refreshRate" && x.Parameters.Count == 0);
+            if (plainDef != null) plain = mod.ImportReference(plainDef);
+        }
+        if (curRes != null && (ratio != null || plain != null))
+        {
+            var cur = mod.ImportReference(curRes);
+            var m = new MethodDefinition("RefreshRate", MethodAttributes.Public | MethodAttributes.Static | MethodAttributes.HideBySig, mod.TypeSystem.Int32);
+            host.Methods.Add(m);
+            var b = m.Body; b.InitLocals = true;
+            var vRes = new VariableDefinition(cur.ReturnType); b.Variables.Add(vRes);
+            var il = b.GetILProcessor();
+            il.Emit(OpCodes.Call, cur); il.Emit(OpCodes.Stloc, vRes);
+            if (ratio != null)
+            {
+                var vRR = new VariableDefinition(ratio.ReturnType); b.Variables.Add(vRR);
+                il.Emit(OpCodes.Ldloca, vRes); il.Emit(OpCodes.Call, ratio); il.Emit(OpCodes.Stloc, vRR);
+                il.Emit(OpCodes.Ldloca, vRR); il.Emit(OpCodes.Call, value!);
+            }
+            else
+            {
+                il.Emit(OpCodes.Ldloca, vRes); il.Emit(OpCodes.Call, plain!);
+            }
+            il.Emit(OpCodes.Conv_R4); il.Emit(OpCodes.Ldc_R4, 0.5f); il.Emit(OpCodes.Add); il.Emit(OpCodes.Conv_I4);
+            il.Emit(OpCodes.Ret);
+            refreshRateShim = m;
+        }
+    }
     if (getVsync is { } setVsync)
     {
         var app = new TypeReference("UnityEngine", "Application", mod, setVsync.DeclaringType.Scope);
@@ -887,11 +1041,28 @@ static int Shims(ModuleDefinition mod)
         var m = new MethodDefinition("SetTargetFrameRate", MethodAttributes.Public | MethodAttributes.Static | MethodAttributes.HideBySig, mod.TypeSystem.Void);
         m.Parameters.Add(new ParameterDefinition(mod.TypeSystem.Int32));
         host.Methods.Add(m);
-        var il = m.Body.GetILProcessor();
-        var own = il.Create(OpCodes.Ldarg_0);
-        il.Emit(OpCodes.Ldstr, "PORTHUB_FPS"); il.Emit(OpCodes.Call, Setting()); il.Emit(OpCodes.Brfalse, own);
+        var b = m.Body; b.InitLocals = true;
+        var il = b.GetILProcessor();
+        var checkZero = il.Create(OpCodes.Ldarg_0);
+        var fallback = il.Create(OpCodes.Nop);
+        var real = il.Create(OpCodes.Ldarg_0);
+        il.Emit(OpCodes.Ldstr, "PORTHUB_FPS"); il.Emit(OpCodes.Call, Setting()); il.Emit(OpCodes.Brfalse, checkZero);
         il.Emit(OpCodes.Ldstr, "PORTHUB_FPS"); il.Emit(OpCodes.Call, Setting()); il.Emit(OpCodes.Call, getFps); il.Emit(OpCodes.Ret);
-        il.Append(own); il.Emit(OpCodes.Call, getFps); il.Emit(OpCodes.Ret);
+        il.Append(checkZero);
+        il.Emit(OpCodes.Ldc_I4_0); il.Emit(OpCodes.Bgt, real);
+        if (refreshRateShim != null)
+        {
+            var hz = new VariableDefinition(mod.TypeSystem.Int32); b.Variables.Add(hz);
+            il.Emit(OpCodes.Call, refreshRateShim); il.Emit(OpCodes.Stloc, hz);
+            il.Emit(OpCodes.Ldloc, hz); il.Emit(OpCodes.Ldc_I4_0); il.Emit(OpCodes.Ble, fallback);
+            il.Emit(OpCodes.Ldloc, hz); il.Emit(OpCodes.Call, getFps); il.Emit(OpCodes.Ret);
+        }
+        il.Append(fallback);
+        if (Environment.GetEnvironmentVariable("PATCH_FPS") is { } fps)
+        {
+            il.Emit(OpCodes.Ldc_I4, int.Parse(fps)); il.Emit(OpCodes.Call, getFps); il.Emit(OpCodes.Ret);
+        }
+        il.Append(real); il.Emit(OpCodes.Call, getFps); il.Emit(OpCodes.Ret);
         fpsShim = m;
     }
     int n = 0;
@@ -933,17 +1104,19 @@ static int Shims(ModuleDefinition mod)
         var m = new MethodDefinition("SetResolution", MethodAttributes.Public | MethodAttributes.Static | MethodAttributes.HideBySig, mod.TypeSystem.Void);
         foreach (var p in orig.Parameters) m.Parameters.Add(new ParameterDefinition(p.ParameterType));
         host.Methods.Add(m);
+        m.Body.InitLocals = true;
         var il = m.Body.GetILProcessor();
-        var swapped = il.Create(OpCodes.Ldarg_1); var plain = il.Create(OpCodes.Ldarg_0); var rest = il.Create(OpCodes.Nop);
+        // Landscape width/height (swap a portrait request), then PORTHUB_HEIGHT if set.
+        var vW = new VariableDefinition(mod.TypeSystem.Int32); var vH = new VariableDefinition(mod.TypeSystem.Int32); var vSet = new VariableDefinition(mod.TypeSystem.Int32);
+        foreach (var v in new[] { vW, vH, vSet }) m.Body.Variables.Add(v);
+        var swapped = il.Create(OpCodes.Ldarg_1);
+        var plain = il.Create(OpCodes.Ldarg_0);
+        var rest = il.Create(OpCodes.Nop);
         il.Emit(OpCodes.Ldarg_0); il.Emit(OpCodes.Ldarg_1); il.Emit(OpCodes.Bge, plain);
         il.Append(swapped); il.Emit(OpCodes.Ldarg_0); il.Emit(OpCodes.Br, rest);
         il.Append(plain); il.Emit(OpCodes.Ldarg_1);
         il.Append(rest);
-        // A height from PortHub (PORTHUB_HEIGHT) replaces the game's, in the same shape.
-        m.Body.InitLocals = true;
-        var vW = new VariableDefinition(mod.TypeSystem.Int32); var vH = new VariableDefinition(mod.TypeSystem.Int32); var vSet = new VariableDefinition(mod.TypeSystem.Int32);
-        foreach (var v in new[] { vW, vH, vSet }) m.Body.Variables.Add(v);
-        var go = il.Create(OpCodes.Ldloc, vW);
+        var go = il.Create(OpCodes.Nop);
         il.Emit(OpCodes.Stloc, vH); il.Emit(OpCodes.Stloc, vW);
         il.Emit(OpCodes.Ldstr, "PORTHUB_HEIGHT"); il.Emit(OpCodes.Call, Setting()); il.Emit(OpCodes.Stloc, vSet);
         il.Emit(OpCodes.Ldloc, vSet); il.Emit(OpCodes.Brfalse, go);
@@ -951,9 +1124,53 @@ static int Shims(ModuleDefinition mod)
         il.Emit(OpCodes.Ldloc, vW); il.Emit(OpCodes.Ldloc, vSet); il.Emit(OpCodes.Mul); il.Emit(OpCodes.Ldloc, vH); il.Emit(OpCodes.Div);
         il.Emit(OpCodes.Ldc_I4, -2); il.Emit(OpCodes.And); il.Emit(OpCodes.Stloc, vW);
         il.Emit(OpCodes.Ldloc, vSet); il.Emit(OpCodes.Stloc, vH);
-        il.Append(go); il.Emit(OpCodes.Ldloc, vH);
-        for (int k = 2; k < orig.Parameters.Count; k++) il.Emit(OpCodes.Ldarg, m.Parameters[k]);
-        il.Emit(OpCodes.Call, orig);
+        il.Append(go);
+        if (resHeights.Count > 0)
+        {
+            // Unity 2017 on Android swaps Screen.SetResolution's width/height with the device's physical orientation
+            // (portrait at call time -> Screen.width/height come back swapped and the game letterboxes into a strip).
+            // Pre-swap while the sensor reports portrait; if Screen still comes back portrait, call the other way.
+            var screenType = orig.DeclaringType.Resolve();
+            var getScreenW = mod.ImportReference(screenType.Methods.First(x => x.Name == "get_width"));
+            var getScreenH = mod.ImportReference(screenType.Methods.First(x => x.Name == "get_height"));
+            var inputT = screenType.Module.GetType("UnityEngine.Input");
+            MethodReference? getDev = inputT?.Methods.FirstOrDefault(x => x.Name == "get_deviceOrientation");
+            if (getDev != null) getDev = mod.ImportReference(getDev);
+            var vCw = new VariableDefinition(mod.TypeSystem.Int32); var vCh = new VariableDefinition(mod.TypeSystem.Int32);
+            var vTmp = new VariableDefinition(mod.TypeSystem.Int32); var vDev = new VariableDefinition(mod.TypeSystem.Int32);
+            foreach (var v in new[] { vCw, vCh, vTmp, vDev }) m.Body.Variables.Add(v);
+            il.Emit(OpCodes.Ldloc, vW); il.Emit(OpCodes.Stloc, vCw);
+            il.Emit(OpCodes.Ldloc, vH); il.Emit(OpCodes.Stloc, vCh);
+            if (getDev != null)
+            {
+                var afterDev = il.Create(OpCodes.Nop);
+                var doSwap = il.Create(OpCodes.Nop);
+                il.Emit(OpCodes.Call, getDev); il.Emit(OpCodes.Stloc, vDev);
+                il.Emit(OpCodes.Ldloc, vDev); il.Emit(OpCodes.Ldc_I4_1); il.Emit(OpCodes.Beq, doSwap);
+                il.Emit(OpCodes.Ldloc, vDev); il.Emit(OpCodes.Ldc_I4_2); il.Emit(OpCodes.Bne_Un, afterDev);
+                il.Append(doSwap);
+                il.Emit(OpCodes.Ldloc, vCw); il.Emit(OpCodes.Stloc, vTmp);
+                il.Emit(OpCodes.Ldloc, vCh); il.Emit(OpCodes.Stloc, vCw);
+                il.Emit(OpCodes.Ldloc, vTmp); il.Emit(OpCodes.Stloc, vCh);
+                il.Append(afterDev);
+            }
+            il.Emit(OpCodes.Ldloc, vCw); il.Emit(OpCodes.Ldloc, vCh);
+            for (int k = 2; k < orig.Parameters.Count; k++) il.Emit(OpCodes.Ldarg, m.Parameters[k]);
+            il.Emit(OpCodes.Call, orig);
+            var doneCall = il.Create(OpCodes.Nop);
+            // Unity may report the native display size rather than the requested one, so check orientation.
+            il.Emit(OpCodes.Call, getScreenW); il.Emit(OpCodes.Call, getScreenH); il.Emit(OpCodes.Bge, doneCall);
+            il.Emit(OpCodes.Ldloc, vCh); il.Emit(OpCodes.Ldloc, vCw);
+            for (int k = 2; k < orig.Parameters.Count; k++) il.Emit(OpCodes.Ldarg, m.Parameters[k]);
+            il.Emit(OpCodes.Call, orig);
+            il.Append(doneCall);
+        }
+        else
+        {
+            il.Emit(OpCodes.Ldloc, vW); il.Emit(OpCodes.Ldloc, vH);
+            for (int k = 2; k < orig.Parameters.Count; k++) il.Emit(OpCodes.Ldarg, m.Parameters[k]);
+            il.Emit(OpCodes.Call, orig);
+        }
         if (dbg != null)
         {
             var fmt = mod.ImportReference(Corlib("System", "String").Methods.First(x => x.Name == "Format" && x.Parameters.Count == 3 && x.Parameters[1].ParameterType.FullName == "System.Object"));
