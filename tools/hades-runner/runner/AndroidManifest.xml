@@ -3,6 +3,8 @@
     <uses-sdk android:minSdkVersion="31" android:targetSdkVersion="35"/>
     <uses-feature android:name="android.hardware.vulkan.version" android:version="0x00401000" android:required="true"/>
     <application android:allowBackup="false" android:extractNativeLibs="true" android:label="Hades"
+        android:icon="@drawable/ic_launcher" android:roundIcon="@drawable/ic_launcher"
+        android:enableOnBackInvokedCallback="false"
         android:theme="@android:style/Theme.NoTitleBar.Fullscreen">
         <provider android:name="dev.porthub.hadesprobe.SaveProvider"
             android:authorities="dev.porthub.hades.saves" android:exported="true"/>

@@ -22,6 +22,7 @@ host, = (ndk / "toolchains/llvm/prebuilt").glob("*-x86_64")
 out = args.build.resolve()
 src = Path(__file__).resolve().parent
 manifest = (src / "runner" if args.assets else src) / "AndroidManifest.xml"
+resources = out / "runner-res.zip"
 
 
 def execute(*cmd):
@@ -48,8 +49,15 @@ execute("javac", "--release", "11", "-encoding", "UTF-8", "-classpath", android,
         *(src.parent / "unity-runner/template/java/org/fmod").glob("*.java"))
 execute("java", "-cp", tools / "lib/d8.jar", "com.android.tools.r8.D8", "--lib", android,
         "--min-api", "30", "--output", out, *classes.rglob("*.class"))
-execute(tools / "aapt2", "link", "-I", args.sdk / "platforms/android-36/android.jar",
-        "--manifest", manifest, "-o", "unsigned.apk")
+if args.assets:
+    if resources.exists():
+        resources.unlink()
+    execute(tools / "aapt2", "compile", "--dir", src / "runner/res", "-o", resources)
+    execute(tools / "aapt2", "link", "-I", args.sdk / "platforms/android-36/android.jar",
+            "--manifest", manifest, "-o", "unsigned.apk", resources)
+else:
+    execute(tools / "aapt2", "link", "-I", args.sdk / "platforms/android-36/android.jar",
+            "--manifest", manifest, "-o", "unsigned.apk")
 with ZipFile(out / "unsigned.apk", "a") as apk:
     apk.write(out / "classes.dex", "classes.dex")
     apk.write(out / "stub-x64", "assets/stub-x64")

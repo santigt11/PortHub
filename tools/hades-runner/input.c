@@ -7,6 +7,7 @@
 #include <jni.h>
 #include <math.h>
 #include <pthread.h>
+#include <time.h>
 
 static u32 buttons, hat;
 // The SDL event loop can drain both down and up before the game samples
@@ -18,11 +19,21 @@ static int16_t g_axis[6];
 static int16_t g_touch_axis[6];
 static u32 g_touch;
 static int g_suspended;
+static long long g_back_until;
 static pthread_mutex_t g_in = PTHREAD_MUTEX_INITIALIZER;
+
+static long long monotonic_ms(void)
+{
+    struct timespec ts;
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    return (long long)ts.tv_sec * 1000 + ts.tv_nsec / 1000000;
+}
 
 static void publish_locked(u32 physical)
 {
-    u32 b = g_suspended ? 0 : (physical | g_touch);
+    u32 pulse = g_back_until && monotonic_ms() < g_back_until ? (1u << 1) : 0;
+    if (g_back_until && !pulse) g_back_until = 0;
+    u32 b = g_suspended ? 0 : (physical | g_touch | pulse);
     u32 was = __atomic_exchange_n(&m0_pad.buttons, b, __ATOMIC_RELAXED);
     if (b & ~was) __atomic_or_fetch(&m0_pad.latched, b & ~was, __ATOMIC_RELAXED);
     for (int i = 0; i < 6; i += 2) {
@@ -66,6 +77,7 @@ void input_focus(ANativeActivity *app, int focused)
     memset(g_axis, 0, sizeof g_axis);
     memset(g_touch_axis, 0, sizeof g_touch_axis);
     g_touch = 0;
+    g_back_until = 0;
     for (int i = 0; i < 6; ++i) __atomic_store_n(&m0_pad.axis[i], 0, __ATOMIC_RELAXED);
     __atomic_store_n(&m0_pad.buttons, 0, __ATOMIC_RELAXED);
     __atomic_store_n(&m0_pad.latched, 0, __ATOMIC_RELAXED);
@@ -76,7 +88,7 @@ static int key(int k)
 {
     switch (k) {
         case AKEYCODE_BUTTON_A: case AKEYCODE_ENTER: case AKEYCODE_DPAD_CENTER: return 0;
-        case AKEYCODE_BUTTON_B: case AKEYCODE_ESCAPE: return 1;
+        case AKEYCODE_BUTTON_B: case AKEYCODE_ESCAPE: case AKEYCODE_BACK: return 1;
         case AKEYCODE_BUTTON_X: return 2;
         case AKEYCODE_BUTTON_Y: return 3;
         case AKEYCODE_BUTTON_SELECT: return 4;
@@ -237,6 +249,7 @@ JNIEXPORT void JNICALL Java_dev_porthub_hadesprobe_GameActivity_nativeSuspend(JN
     pthread_mutex_lock(&g_in);
     g_suspended = on ? 1 : 0;
     if (on) {
+        g_back_until = 0;
         g_touch = 0;
         memset(g_touch_axis, 0, sizeof g_touch_axis);
         __atomic_store_n(&m0_pad.buttons, 0, __ATOMIC_RELAXED);
@@ -244,5 +257,14 @@ JNIEXPORT void JNICALL Java_dev_porthub_hadesprobe_GameActivity_nativeSuspend(JN
         __atomic_store_n(&m0_pad.touch_down, 0, __ATOMIC_RELAXED);
         for (int i = 0; i < 6; ++i) __atomic_store_n(&m0_pad.axis[i], 0, __ATOMIC_RELAXED);
     }
+    pthread_mutex_unlock(&g_in);
+}
+
+// Android's Back/gesture is the gamepad B/cancel button instead of finishing the activity.
+JNIEXPORT void JNICALL Java_dev_porthub_hadesprobe_GameActivity_nativeBack(JNIEnv *e, jclass c)
+{
+    (void)e; (void)c;
+    pthread_mutex_lock(&g_in);
+    if (!g_suspended) g_back_until = monotonic_ms() + 120;
     pthread_mutex_unlock(&g_in);
 }

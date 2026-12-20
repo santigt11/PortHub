@@ -459,7 +459,7 @@ class Actions(private val ctx: Context) {
                 track(apkKey(recipe), "Preparing Hades") { k ->
                     val root = s.files.dir(game)
                     val plan = localPlan ?: s.placer.plan(root, prepared.data)
-                    val apk = HadesSetup.build(ctx, prepared, root, plan, s.embedBuilder) { p, m ->
+                    val apk = HadesSetup.build(ctx, prepared, root, plan, s.embedBuilder, s.icons) { p, m ->
                         s.jobs.update(k) { it.copy(progress = p, message = m) }
                     }
                     try {

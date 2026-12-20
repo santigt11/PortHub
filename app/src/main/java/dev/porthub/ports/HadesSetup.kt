@@ -123,7 +123,7 @@ object HadesSetup {
     }
 
     suspend fun build(ctx: Context, recipe: Recipe, root: File, plan: DataPlacer.Plan, builder: EmbedBuilder,
-                      progress: (Float?, String) -> Unit) = withContext(Dispatchers.IO) {
+                      icons: GameIcon, progress: (Float?, String) -> Unit) = withContext(Dispatchers.IO) {
         check(recipe.apk.packageName == PACKAGE && recipe.embed?.assetsDir == "install")
         check(plan.missing.isEmpty()) { "Missing ${plan.missing.joinToString()}" }
         val spec = requireNotNull(recipe.hadesAudio)
@@ -182,6 +182,8 @@ object HadesSetup {
             }
             if (!audioTask.isCompleted) progress(null, "Preparing Android audio")
             val audio = audioTask.await()
+            progress(null, "Getting the game's icon")
+            val icon = recipe.steamAppIds.firstOrNull()?.let { runCatching { icons.forSteamApp(it) }.getOrNull() }
             progress(null, "Building the Android app")
             builder.build(
                 recipe,
@@ -191,6 +193,7 @@ object HadesSetup {
                 },
                 extraAssets = mapOf("assets/porthub.properties" to properties),
                 extraFiles = hooks,
+                icon = icon,
             )
         } finally {
             index.delete()

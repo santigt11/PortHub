@@ -199,6 +199,7 @@ class Services(app: Application) {
     val keepDrivingBuilder = dev.porthub.ports.KeepDrivingBuilder(app, unityBuilder, placer, dev.porthub.ports.GameIcon(steam, http), hostProperties = bridge::hostProperties)
     val itbBuilder = dev.porthub.ports.ItbBuilder(app, unityBuilder, placer, dev.porthub.ports.GameIcon(steam, http), hostProperties = bridge::hostProperties)
     val homeApps = dev.porthub.ports.HomeApps(app, unityBuilder, dev.porthub.ports.GameIcon(steam, http))
+    val icons = dev.porthub.ports.GameIcon(steam, http)
     val embedBuilder = dev.porthub.ports.EmbedBuilder(app, unityBuilder, hostProperties = bridge::hostProperties)
     val switchConvert = dev.porthub.backup.SwitchConvert(app)
     val systemFiles = dev.porthub.backup.SystemFiles(app, switchConvert).also { appScope.launch { it.rescan() } }

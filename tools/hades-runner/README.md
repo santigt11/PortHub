@@ -110,6 +110,10 @@ The Retroid test loaded a live Steam Cloud profile into the House of Hades. With
 
 The activity hosts PortHub's `TouchOverlay` when `porthub.properties` has `touch=on` (HadesSetup writes it). `input.c` exposes `nativePad`, `nativeTouch` and `nativeSuspend`: the virtual pad is merged with the physical controller and the free finger updates `m0_pad.touch_x/y/down` for the SDL mouse state. While the quick menu is open input is held back and the virtual state zeroed. Rebuild the runner APK with `package_probe.py --assets` and the build with `-Pporthub.hadesAssets=...`; existing installs need Set up again to receive the new runner.
 
+## Launcher icon and Back button
+
+The runner APK declares `@drawable/ic_launcher`; when PortHub builds the signed Hades app, `HadesSetup` replaces that placeholder with the Steam Hades icon (`GameIcon.forSteamApp`). Android's Back button and back gesture must not finish the activity or kill the game without saving: `input.c` maps `AKEYCODE_BACK` to gamepad B/cancel and `GameActivity.onBackPressed()` sends the same short tap, while `android:enableOnBackInvokedCallback="false"` keeps legacy key delivery to the native input queue. Rebuild the runner APK and PortHub, then Reinstall/Set up Hades again to update the app.
+
 ## Dialogue regression
 
 The runner uses compressed voice samples and the game's volume controls. Some conversations use spatial voice templates without setting a source position. For example, on the first House visit, Hypnos's greeting had a world position but his dialogue started at the map origin, over 5,000 units from a listener with a 1,600-unit audible range. New spatial VO events now start at the listener. The game can still set the source for world chatter.

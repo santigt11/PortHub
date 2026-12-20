@@ -51,6 +51,7 @@ class EmbedBuilder(
         progress: (Float?, String) -> Unit,
         extraAssets: Map<String, ByteArray> = emptyMap(),
         extraFiles: Map<String, File> = emptyMap(),
+        icon: ByteArray? = null,
     ): File =
         withContext(Dispatchers.IO) {
             val spec = requireNotNull(recipe.embed) { "${recipe.name} doesn't import an embedded game" }
@@ -69,7 +70,8 @@ class EmbedBuilder(
                             // The old signature goes (PortHub signs again); so does anything already under the game folder.
                             if (e.isDirectory || e.name.startsWith("META-INF/") || e.name.startsWith("assets/${spec.assetsDir}/") ||
                                 e.name in extraAssets || e.name in extraFiles) continue
-                            val bytes = src.readBytes()
+                            // The runner's only PNG is its launcher icon.
+                            val bytes = if (icon != null && e.name.startsWith("res/") && e.name.endsWith(".png")) icon else src.readBytes()
                             val out = ZipEntry(e.name)
                             if (e.method == ZipEntry.STORED) {
                                 // Kept stored and 4-byte aligned (Android 11+ refuses an unaligned resources.arsc).

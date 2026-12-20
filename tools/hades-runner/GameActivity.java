@@ -23,6 +23,7 @@ public final class GameActivity extends NativeActivity {
     private static native void nativePad(int buttons, float lx, float ly, float rx, float ry, float l2, float r2);
     private static native void nativeTouch(float x, float y, boolean down);
     private static native void nativeSuspend(boolean on);
+    private static native void nativeBack();
     // Static: Activity recreation must keep presenting the same buffer queue
     // the native runner already owns (see renderSurface()).
     private static SurfaceControl layer;
@@ -76,6 +77,12 @@ public final class GameActivity extends NativeActivity {
                 }
             });
         }
+    }
+
+    /** Android Back/gesture is the game's cancel button: it must not finish the activity or kill the game. */
+    @SuppressWarnings("deprecation")
+    @Override public void onBackPressed() {
+        nativeBack();
     }
 
     @Override protected void onResume() {
