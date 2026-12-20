@@ -10,9 +10,23 @@ import java.io.InputStream;
 import java.nio.file.Files;
 import java.nio.file.StandardCopyOption;
 
+import dev.porthub.bridge.BridgeProvider;
+import dev.porthub.bridge.Starts;
+import dev.porthub.touch.TouchOverlay;
+
 public final class GameActivity extends NativeActivity {
-    private SurfaceControl layer;
-    private Surface surface;
+    private static final long RAN_AFTER_MS = 60_000;
+    private final Runnable ran = () -> Starts.ran(this);
+    private TouchOverlay touch;
+
+    // input.c
+    private static native void nativePad(int buttons, float lx, float ly, float rx, float ry, float l2, float r2);
+    private static native void nativeTouch(float x, float y, boolean down);
+    private static native void nativeSuspend(boolean on);
+    // Static: Activity recreation must keep presenting the same buffer queue
+    // the native runner already owns (see renderSurface()).
+    private static SurfaceControl layer;
+    private static Surface surface;
 
     // The guest swapchain outlives Android's window when Home is pressed.
     // Reparent the same buffer queue to each new activity window.
@@ -32,6 +46,7 @@ public final class GameActivity extends NativeActivity {
         return surface;
     }
     @Override protected void onCreate(Bundle state) {
+        DriverStart.prepare(this);
         // The native engine remains alive across Activity recreation and Home.
         synchronized (SaveProvider.class) { SaveProvider.gameStarted = true; }
         File dir = getFilesDir();
@@ -49,5 +64,41 @@ public final class GameActivity extends NativeActivity {
             System.load(new File(fmod, "libfmodstudio.so").getAbsolutePath());
         }
         super.onCreate(state);
+        if ("on".equals(BridgeProvider.property(this, "touch"))) {
+            touch = new TouchOverlay(this, BridgeProvider.property(this, "host"), new TouchOverlay.Backend() {
+                @Override public void pad(int b, float[] a) { nativePad(b, a[0], a[1], a[2], a[3], a[4], a[5]); }
+                @Override public void touch(float x, float y, boolean down) { nativeTouch(x, y, down); }
+                @Override public void suspend(boolean on) { nativeSuspend(on); }
+                @Override public void exit() {
+                    Starts.ok(GameActivity.this);
+                    finishAndRemoveTask();
+                    android.os.Process.killProcess(android.os.Process.myPid());
+                }
+            });
+        }
+    }
+
+    @Override protected void onResume() {
+        super.onResume();
+        if (touch != null) touch.resume();
+        getWindow().getDecorView().postDelayed(ran, RAN_AFTER_MS);
+    }
+
+    @Override protected void onPause() {
+        if (touch != null) touch.pause();
+        getWindow().getDecorView().removeCallbacks(ran);
+        Starts.ok(this);
+        super.onPause();
+    }
+
+    @Override protected void onDestroy() {
+        if (touch != null) touch.destroy();
+        getWindow().getDecorView().removeCallbacks(ran);
+        super.onDestroy();
+    }
+
+    @Override public void onWindowFocusChanged(boolean focus) {
+        super.onWindowFocusChanged(focus);
+        if (focus && touch != null) touch.show();
     }
 }

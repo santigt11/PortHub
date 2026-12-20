@@ -36,7 +36,7 @@ adb shell setprop debug.porthub.hades.bc7 0
 
 The adapter uses driver allocation and rejects unsupported instance and surface extension chains. Keep guest callbacks out of native driver calls. Unsupported commands return NULL from the lookup. The Hades dispatch table handles the tested renderer path and reports the first unsupported driver command. It maps the desktop BGRA backbuffer, image views and render passes to the Android RGBA surface.
 
-Run the mock driver tests on a host with Vulkan headers. No GPU or Vulkan runtime is required.
+Run the host WSI mock tests with Vulkan headers. No GPU or Vulkan runtime is required (the swapchain copy path itself is exercised on a device).
 
 ```sh
 cmake -S . -B build/host -DVULKAN_HEADERS=/path/to/include
@@ -46,12 +46,12 @@ ctest --test-dir build/host --output-on-failure
 
 ## Reproduce the Android test
 
-Build Box64 v0.4.4 first with the Android flags from [the IL2CPP runner](../unity-runner/il2cpp/build.sh). Set BOX64 to its source tree with the completed build-a64 subdirectory. The probe links its objects with PortHub’s PE loader, Windows shims and the macOS runner’s SDL controller support. It needs a JDK, Python 3, CMake, Ninja, Android SDK 36 and an arm64 Android 11 or later device. The packaging helper defaults to NDK 28.2.13676358 and build tools 36.0.0.
+Build Box64 v0.4.4 first with the Android flags from [the IL2CPP runner](../unity-runner/il2cpp/build.sh). Set BOX64 to its source tree with the completed build-a64 subdirectory and ADRENOTOOLS to a libadrenotools checkout (the same one used for the macOS runner). The probe links its objects with PortHub’s PE loader, Windows shims and the macOS runner’s SDL controller support. It needs a JDK, Python 3, CMake, Ninja, Android SDK 36 and an arm64 Android 11 or later device. The packaging helper defaults to NDK 28.2.13676358 and build tools 36.0.0.
 
 Run these commands from tools/hades-runner. Use a separate build directory from the standalone WSI build.
 
 ```sh
-cmake -S . -B build/probe -G Ninja -DCMAKE_TOOLCHAIN_FILE="$NDK/build/cmake/android.toolchain.cmake" -DANDROID_ABI=arm64-v8a -DANDROID_PLATFORM=android-30 -DCMAKE_BUILD_TYPE=RelWithDebInfo -DBOX64="$BOX64"
+cmake -S . -B build/probe -G Ninja -DCMAKE_TOOLCHAIN_FILE="$NDK/build/cmake/android.toolchain.cmake" -DANDROID_ABI=arm64-v8a -DANDROID_PLATFORM=android-30 -DCMAKE_BUILD_TYPE=RelWithDebInfo -DBOX64="$BOX64" -DADRENOTOOLS="$ADRENOTOOLS"
 cmake --build build/probe
 adb -s "$SERIAL" push build/probe/hades-probe /data/local/tmp/hades-import-test
 adb -s "$SERIAL" shell 'chmod 700 /data/local/tmp/hades-import-test && /data/local/tmp/hades-import-test --test-imports'
@@ -64,6 +64,10 @@ adb -s "$SERIAL" shell run-as dev.porthub.hadesprobe tail -100 files/probe.log
 ```
 
 HADES_DIR must contain x64Vk and Content. Staging transfers one folder at a time via temporary tar archives. For audio, append `--fmod DIR` to the staging command with the two arm64 libraries listed in recipe.json. The script checks both hashes. The standalone probe defaults to silent operation. Uninstalling the app removes **all its local test saves**.
+
+## Graphics drivers
+
+PortHub can give the runner a Vulkan driver the player imported (Settings → Graphics drivers). `vkload.c` loads Vulkan through AdrenoTools: `PORTHUB_DRIVER_DIR`, `PORTHUB_DRIVER_LIB` and `PORTHUB_DRIVER_HOOKS` select the driver; without them, or after a fallback, it opens Android's `libvulkan.so`. `BridgeProvider` and `Starts` keep the per-game choice and safe mode; `DriverStart.java` sets the environment once per app process before the native library tests or starts Vulkan. If the selected driver can't be opened or doesn't start Vulkan 1.1, the runner writes `PORTHUB_DRIVER_STATUS` and falls back to Android's driver; `DriverSetting` reports that error. PortHub's `HadesSetup.build` adds `assets/porthub.properties` (`drivers=on` plus the host certificate) and `libhook_impl.so`/`libmain_hook.so` to the signed runner APK. Existing Hades installs need Set up again (or Reinstall) after PortHub is updated to receive the new runner.
 
 ## Opt-in PortHub build
 
@@ -101,6 +105,10 @@ Quit Hades from its title screen before using the cloud menu on its PortHub page
 The Files location is a read-only view of snapshots stored by PortHub. It works without all-files access even on the Retroid's adopted storage, where MediaStore could not write to Downloads. Export before uninstalling Hades. Copy snapshots elsewhere before uninstalling PortHub or clearing its data.
 
 The Retroid test loaded a live Steam Cloud profile into the House of Hades. With the game paused in the background, export was blocked. After quitting, manual import and restore each produced a backup matching the prior export by SHA-256. Restoring from the Android picker loaded the same progress. Uninstalling Hades left the snapshots intact.
+
+## Touch controls
+
+The activity hosts PortHub's `TouchOverlay` when `porthub.properties` has `touch=on` (HadesSetup writes it). `input.c` exposes `nativePad`, `nativeTouch` and `nativeSuspend`: the virtual pad is merged with the physical controller and the free finger updates `m0_pad.touch_x/y/down` for the SDL mouse state. While the quick menu is open input is held back and the virtual state zeroed. Rebuild the runner APK with `package_probe.py --assets` and the build with `-Pporthub.hadesAssets=...`; existing installs need Set up again to receive the new runner.
 
 ## Dialogue regression
 

@@ -5,7 +5,7 @@
       "id": "hades-vulkan",
       "verified": true,
       "experimental": true,
-      "notes": "Experimental Steam runner using Box64 and Android Vulkan. Requires Android 12+, ARM64, 4 KB memory pages, Vulkan 1.1 and a controller. Allow about 8 GiB for the download and private game copy. Tested on the Retroid Pocket 5. Graphics drivers vary, and Vulkan support alone does not guarantee compatibility. Uninstalling Hades removes its local saves.",
+      "notes": "Experimental Steam runner using Box64 and Android Vulkan. Requires Android 12+, ARM64, 4 KB memory pages, Vulkan 1.1, a controller or the on-screen touch gamepad. Allow about 8 GiB for the download and private game copy. Tested on the Retroid Pocket 5; Xclipse (Exynos) uses the driver copy path and BC3 texture packages when the driver can't read BC7. Marked verified for its tested setup but still experimental: graphics drivers vary, and Vulkan support alone does not guarantee compatibility. Imported PortHub drivers can be selected in the game's Graphics settings; a driver that can't start falls back to Android's own. Uninstalling Hades removes its local saves.",
       "name": "Hades (PortHub Vulkan runner)",
       "game": "Hades",
       "steamAppIds": [1145360],

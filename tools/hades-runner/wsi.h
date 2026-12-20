@@ -1,6 +1,9 @@
 #pragma once
 #include <vulkan/vulkan_core.h>
 #include <vulkan/vulkan_android.h>
+#ifdef HADES_VK_DYNAMIC
+#include "vkload.h"
+#endif
 
 // The host owns the reference until hades_set_window(NULL) returns.
 void hades_set_window(struct ANativeWindow *window);

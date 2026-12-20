@@ -6,6 +6,9 @@
         android:theme="@android:style/Theme.NoTitleBar.Fullscreen">
         <provider android:name="dev.porthub.hadesprobe.SaveProvider"
             android:authorities="dev.porthub.hades.saves" android:exported="true"/>
+        <!-- Answers PortHub only (BridgeProvider checks the caller), in its own process so the game isn't loaded for it. -->
+        <provider android:name="dev.porthub.bridge.BridgeProvider"
+            android:authorities="dev.porthub.hades.porthub" android:exported="true" android:process=":bridge"/>
         <activity android:name="dev.porthub.hadesprobe.GameActivity" android:screenOrientation="landscape" android:launchMode="singleTask"
             android:configChanges="orientation|screenSize|keyboardHidden" android:exported="false">
             <meta-data android:name="android.app.lib_name" android:value="hadesprobe"/>

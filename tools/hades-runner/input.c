@@ -4,24 +4,54 @@
 #include <android/keycodes.h>
 #include <android/input.h>
 #include <android/looper.h>
+#include <jni.h>
 #include <math.h>
+#include <pthread.h>
 
 static u32 buttons, hat;
 // The SDL event loop can drain both down and up before the game samples
 // the controller. Cover two presentations for the fixed-rate update loop.
 static u32 pending;
 static u32 previous;
+// Physical controller state, merged with PortHub's touch gamepad for the game.
+static int16_t g_axis[6];
+static int16_t g_touch_axis[6];
+static u32 g_touch;
+static int g_suspended;
+static pthread_mutex_t g_in = PTHREAD_MUTEX_INITIALIZER;
+
+static void publish_locked(u32 physical)
+{
+    u32 b = g_suspended ? 0 : (physical | g_touch);
+    u32 was = __atomic_exchange_n(&m0_pad.buttons, b, __ATOMIC_RELAXED);
+    if (b & ~was) __atomic_or_fetch(&m0_pad.latched, b & ~was, __ATOMIC_RELAXED);
+    for (int i = 0; i < 6; i += 2) {
+        int16_t t0 = g_suspended ? 0 : g_touch_axis[i], t1 = g_suspended ? 0 : g_touch_axis[i + 1];
+        int16_t p0 = g_axis[i], p1 = g_axis[i + 1];
+        int use = i < 4 && (int32_t)t0 * t0 + (int32_t)t1 * t1 > (int32_t)p0 * p0 + (int32_t)p1 * p1;
+        int16_t v0 = i == 4 ? (t0 > p0 ? t0 : p0) : (use ? t0 : p0);
+        int16_t v1 = i == 4 ? (t1 > p1 ? t1 : p1) : (use ? t1 : p1);
+        __atomic_store_n(&m0_pad.axis[i], g_suspended ? 0 : v0, __ATOMIC_RELAXED);
+        __atomic_store_n(&m0_pad.axis[i + 1], g_suspended ? 0 : v1, __ATOMIC_RELAXED);
+    }
+}
+
 void input_frame(void)
 {
     u32 state = __atomic_fetch_and(&pending, 0xffff, __ATOMIC_ACQ_REL);
     u32 extra = __atomic_exchange_n(&previous, state >> 16, __ATOMIC_ACQ_REL);
-    __atomic_store_n(&m0_pad.buttons, (state & 0xffff) | (state >> 16) | extra, __ATOMIC_RELEASE);
+    pthread_mutex_lock(&g_in);
+    publish_locked((state & 0xffff) | (state >> 16) | extra);
+    pthread_mutex_unlock(&g_in);
 }
 static int16_t analog[2];
 static unsigned digital[2];
 static void trigger(int i)
 {
-    __atomic_store_n(&m0_pad.axis[4 + i], digital[i] ? 32767 : analog[i], __ATOMIC_RELAXED);
+    pthread_mutex_lock(&g_in);
+    int16_t v = digital[i] ? 32767 : analog[i];
+    __atomic_store_n(&g_axis[4 + i], v, __ATOMIC_RELAXED);
+    pthread_mutex_unlock(&g_in);
 }
 void input_focus(ANativeActivity *app, int focused)
 {
@@ -32,9 +62,15 @@ void input_focus(ANativeActivity *app, int focused)
     __atomic_store_n(&previous, 0, __ATOMIC_RELEASE);
     memset(analog, 0, sizeof analog);
     memset(digital, 0, sizeof digital);
+    pthread_mutex_lock(&g_in);
+    memset(g_axis, 0, sizeof g_axis);
+    memset(g_touch_axis, 0, sizeof g_touch_axis);
+    g_touch = 0;
     for (int i = 0; i < 6; ++i) __atomic_store_n(&m0_pad.axis[i], 0, __ATOMIC_RELAXED);
     __atomic_store_n(&m0_pad.buttons, 0, __ATOMIC_RELAXED);
     __atomic_store_n(&m0_pad.latched, 0, __ATOMIC_RELAXED);
+    __atomic_store_n(&m0_pad.touch_down, 0, __ATOMIC_RELAXED);
+    pthread_mutex_unlock(&g_in);
 }
 static int key(int k)
 {
@@ -58,6 +94,13 @@ static int key(int k)
 }
 static int handle(AInputEvent *e)
 {
+    if (g_suspended) {
+        if (AInputEvent_getType(e) == AINPUT_EVENT_TYPE_KEY) {
+            int k = AKeyEvent_getKeyCode(e);
+            if (k == AKEYCODE_VOLUME_UP || k == AKEYCODE_VOLUME_DOWN || k == AKEYCODE_VOLUME_MUTE) return 0;
+        }
+        return 1;
+    }
     if (AInputEvent_getType(e) == AINPUT_EVENT_TYPE_KEY) {
         int code = AKeyEvent_getKeyCode(e);
         int down = AKeyEvent_getAction(e) == AKEY_EVENT_ACTION_DOWN;
@@ -80,7 +123,7 @@ static int handle(AInputEvent *e)
             float v = AMotionEvent_getAxisValue(e, axes[i], 0);
             v = fmaxf(i < 4 ? -1.f : 0.f, fminf(1.f, v));
             if (i < 4) {
-                __atomic_store_n(&m0_pad.axis[i], (int16_t)(v * 32767), __ATOMIC_RELAXED);
+                __atomic_store_n(&g_axis[i], (int16_t)(v * 32767), __ATOMIC_RELAXED);
             } else {
                 int fallback = i == 4 ? AMOTION_EVENT_AXIS_BRAKE : AMOTION_EVENT_AXIS_GAS;
                 v = fmaxf(v, fminf(1.f, AMotionEvent_getAxisValue(e, fallback, 0)));
@@ -141,4 +184,65 @@ void *sdl_impl(const char *name)
     for (const struct m0_shim *s = m0_sdl_shims; s->name; ++s)
         if (!strcmp(name, s->name + 1)) return s->addr;
     return NULL;
+}
+
+
+// ---------------------------------------------------------------- PortHub's touch gamepad (JNI, UI thread)
+
+static int16_t axis16(float v)
+{
+    if (!isfinite(v)) return 0;
+    if (v < -1.f) v = -1.f;
+    if (v > 1.f) v = 1.f;
+    return (int16_t)(v * 32767.f);
+}
+
+static int16_t trigger16(float v)
+{
+    if (!isfinite(v)) return 0;
+    if (v < 0.f) v = 0.f;
+    if (v > 1.f) v = 1.f;
+    return (int16_t)(v * 32767.f);
+}
+
+JNIEXPORT void JNICALL Java_dev_porthub_hadesprobe_GameActivity_nativePad(JNIEnv *e, jclass c,
+        jint b, jfloat lx, jfloat ly, jfloat rx, jfloat ry, jfloat l2, jfloat r2)
+{
+    (void)e; (void)c;
+    pthread_mutex_lock(&g_in);
+    if (g_suspended) {
+        g_touch = 0;
+        memset(g_touch_axis, 0, sizeof g_touch_axis);
+    } else {
+        g_touch = (u32)b & 0x7fffu;
+        g_touch_axis[0] = axis16(lx); g_touch_axis[1] = axis16(ly);
+        g_touch_axis[2] = axis16(rx); g_touch_axis[3] = axis16(ry);
+        g_touch_axis[4] = trigger16(l2); g_touch_axis[5] = trigger16(r2);
+    }
+    pthread_mutex_unlock(&g_in);
+}
+
+JNIEXPORT void JNICALL Java_dev_porthub_hadesprobe_GameActivity_nativeTouch(JNIEnv *e, jclass c, jfloat x, jfloat y, jboolean down)
+{
+    (void)e; (void)c;
+    if (g_suspended && down) return;
+    __atomic_store_n(&m0_pad.touch_x, (int)x, __ATOMIC_RELAXED);
+    __atomic_store_n(&m0_pad.touch_y, (int)y, __ATOMIC_RELAXED);
+    __atomic_store_n(&m0_pad.touch_down, down && !g_suspended ? 1 : 0, __ATOMIC_RELAXED);
+}
+
+JNIEXPORT void JNICALL Java_dev_porthub_hadesprobe_GameActivity_nativeSuspend(JNIEnv *e, jclass c, jboolean on)
+{
+    (void)e; (void)c;
+    pthread_mutex_lock(&g_in);
+    g_suspended = on ? 1 : 0;
+    if (on) {
+        g_touch = 0;
+        memset(g_touch_axis, 0, sizeof g_touch_axis);
+        __atomic_store_n(&m0_pad.buttons, 0, __ATOMIC_RELAXED);
+        __atomic_store_n(&m0_pad.latched, 0, __ATOMIC_RELAXED);
+        __atomic_store_n(&m0_pad.touch_down, 0, __ATOMIC_RELAXED);
+        for (int i = 0; i < 6; ++i) __atomic_store_n(&m0_pad.axis[i], 0, __ATOMIC_RELAXED);
+    }
+    pthread_mutex_unlock(&g_in);
 }

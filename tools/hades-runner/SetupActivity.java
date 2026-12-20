@@ -54,6 +54,7 @@ public final class SetupActivity extends Activity {
         setContentView(panel);
         IO.execute(() -> {
             try {
+                DriverStart.prepare(this);
                 System.loadLibrary("hadesprobe");
                 if (!driverReady()) {
                     fail("Hades could not start the Vulkan 1.1 graphics driver. Check for a system update. This device may be unsupported.");

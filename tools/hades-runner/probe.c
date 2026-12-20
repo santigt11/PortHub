@@ -12,6 +12,13 @@ extern bx_import_t hades_crt[], hades_math[], hades_platform[], hades_jump[], ha
 extern bx_import_t hades_extra[], hades_kernel[], hades_display[], hades_stdio[], video_imports[];
 int video_attach(void);
 void *video_export(bx_import_t *im);
+
+// embed.c (shared with PortHub's IL2CPP loader) asks for IL2CPP loader options; Hades has no il2cpp.properties.
+const char* loader_cfg(const char* key)
+{
+    (void)key;
+    return NULL;
+}
 void *audio_import(const char *, const char *);
 void *sdl_impl(const char *name);
 int test_vulkan(void);
@@ -304,6 +311,8 @@ int hades_probe(int argc, char **argv)
 {
     char stub[PATH_MAX], root[PATH_MAX];
     if (!realpath("stub-x64", stub) || !getcwd(root, sizeof root)) return 1;
+    hades_vk_ensure();
+    fprintf(stderr, "[hades] Vulkan loader: %s\n", hades_vk_using_custom() ? "custom driver" : "Android system");
     snprintf(hades_fps_file, sizeof hades_fps_file, "%s/porthub_fps.txt", root);
     read_fps_choice();
     install_fps_files(root);

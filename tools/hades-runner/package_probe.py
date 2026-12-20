@@ -33,8 +33,18 @@ android = args.sdk / "platforms/android-36/android.jar"
 classes = out / "classes"
 classes.mkdir(exist_ok=True)
 execute("javac", "--release", "11", "-encoding", "UTF-8", "-classpath", android, "-d", classes,
-        src / "GameActivity.java", src / "SetupActivity.java", src / "installer/GameFiles.java",
+        src / "GameActivity.java", src / "SetupActivity.java", src / "DriverStart.java", src / "installer/GameFiles.java",
         src / "SaveProvider.java", src / "installer/SaveFiles.java",
+        src.parent / "bridge/java/dev/porthub/bridge/BridgeProvider.java",
+        src.parent / "bridge/java/dev/porthub/bridge/Starts.java",
+        src.parent / "bridge/touch/dev/porthub/touch/TouchControl.java",
+        src.parent / "bridge/touch/dev/porthub/touch/TouchProfile.java",
+        src.parent / "bridge/touch/dev/porthub/touch/TouchSettings.java",
+        src.parent / "bridge/touch/dev/porthub/touch/TouchStore.java",
+        src.parent / "bridge/touch/dev/porthub/touch/TouchEngine.java",
+        src.parent / "bridge/touch/dev/porthub/touch/TouchEdit.java",
+        src.parent / "bridge/touch/dev/porthub/touch/TouchView.java",
+        src.parent / "bridge/touch/dev/porthub/touch/TouchOverlay.java",
         *(src.parent / "unity-runner/template/java/org/fmod").glob("*.java"))
 execute("java", "-cp", tools / "lib/d8.jar", "com.android.tools.r8.D8", "--lib", android,
         "--min-api", "30", "--output", out, *classes.rglob("*.class"))

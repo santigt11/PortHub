@@ -25,12 +25,13 @@ public final class SaveProvider extends ContentProvider {
     @Override public Bundle call(String method, String arg, Bundle extras) {
         if (host == null || !host.equals(getCallingPackage())) throw new SecurityException();
         long token = Binder.clearCallingIdentity();
+        final Bundle args = extras == null ? new Bundle() : extras;
         Bundle result = new Bundle();
         Map<String, InputStream> streams = new LinkedHashMap<>();
         try {
             File dir = new File(getContext().getFilesDir().getCanonicalFile(), "Users/Player/AppData/LocalLow/Saved Games/Hades");
             if ("log".equals(method)) {
-                writeLog(extras);
+                writeLog(args);
                 return result;
             }
             synchronized (SaveProvider.class) {
@@ -38,18 +39,18 @@ public final class SaveProvider extends ContentProvider {
                 if ("export".equals(method)) {
                     Map<String, File> files = SaveFiles.profiles(dir);
                     if (files.isEmpty()) throw new IOException("No local saves yet. Reach an autosave first.");
-                    snapshot(files, extras);
+                    snapshot(files, args);
                     result.putString("message", "Exported to Files → PortHub Saves");
                 } else if ("import".equals(method) || "first".equals(method)) {
-                    for (String name : extras.keySet()) {
+                    for (String name : args.keySet()) {
                         if (name.startsWith("out:")) continue;
-                        ParcelFileDescriptor fd = extras.getParcelable(name);
+                        ParcelFileDescriptor fd = args.getParcelable(name);
                         streams.put(name, new ParcelFileDescriptor.AutoCloseInputStream(fd));
                     }
                     if (streams.isEmpty()) throw new IOException("No saves selected");
                     int count = SaveFiles.install(dir, streams, "first".equals(method),
                         files -> {
-                            snapshot(files, extras);
+                            snapshot(files, args);
                             result.putString("backup", "Files → PortHub Saves");
                         });
                     result.putString("message", count == 0 ? "Kept existing saves" :
@@ -61,8 +62,8 @@ public final class SaveProvider extends ContentProvider {
             result.putString("error", e.getMessage() == null ? "Save transfer failed" : e.getMessage());
         } finally {
             for (InputStream input : streams.values()) try { input.close(); } catch (IOException ignored) {}
-            if (extras != null) for (String name : extras.keySet()) {
-                ParcelFileDescriptor fd = extras.getParcelable(name);
+            for (String name : args.keySet()) {
+                ParcelFileDescriptor fd = args.getParcelable(name);
                 if (fd != null) try { fd.close(); } catch (IOException ignored) {}
             }
             Binder.restoreCallingIdentity(token);
@@ -76,13 +77,33 @@ public final class SaveProvider extends ContentProvider {
         if (fd == null) throw new IOException("No file for the log");
         try (OutputStream out = new BufferedOutputStream(new ParcelFileDescriptor.AutoCloseOutputStream(fd))) {
             File log = new File(getContext().getFilesDir(), "probe.log");
-            if (log.isFile()) java.nio.file.Files.copy(log.toPath(), out);
+            if (log.isFile()) {
+                try (InputStream in = java.nio.file.Files.newInputStream(log.toPath())) {
+                    byte[] buf = new byte[16384];
+                    long left = 2L << 20;
+                    while (left > 0) {
+                        int n = in.read(buf, 0, (int)Math.min(buf.length, left));
+                        if (n < 0) break;
+                        out.write(buf, 0, n);
+                        left -= n;
+                    }
+                    if (left == 0) out.write("\n… log truncated …\n".getBytes(java.nio.charset.StandardCharsets.UTF_8));
+                }
+            }
             StringBuilder ends = new StringBuilder();
-            android.app.ActivityManager manager = getContext().getSystemService(android.app.ActivityManager.class);
-            for (android.app.ApplicationExitInfo exit : manager.getHistoricalProcessExitReasons(null, 0, 3))
-                ends.append("Ended ").append(java.time.Instant.ofEpochMilli(exit.getTimestamp())).append(": reason ")
-                    .append(exit.getReason()).append(", status ").append(exit.getStatus()).append(", ")
-                    .append(exit.getDescription()).append('\n');
+            try {
+                android.app.ActivityManager manager = getContext().getSystemService(android.app.ActivityManager.class);
+                java.util.List<android.app.ApplicationExitInfo> history = manager == null ? null
+                    : manager.getHistoricalProcessExitReasons(null, 0, 3);
+                if (history != null) for (android.app.ApplicationExitInfo exit : history) {
+                    if (exit == null) continue;
+                    ends.append("Ended ").append(java.time.Instant.ofEpochMilli(exit.getTimestamp())).append(": reason ")
+                        .append(exit.getReason()).append(", status ").append(exit.getStatus()).append(", ")
+                        .append(exit.getDescription()).append('\n');
+                }
+            } catch (RuntimeException e) {
+                ends.append("Exit history unavailable: ").append(e).append('\n');
+            }
             out.write(ends.toString().getBytes(java.nio.charset.StandardCharsets.UTF_8));
         }
     }

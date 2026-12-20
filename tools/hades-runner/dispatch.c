@@ -27,9 +27,10 @@ void render_pause(int pause)
 // three and indexes them with the number vkAcquireNextImageKHR returns. Some
 // drivers (Samsung's Xclipse) make more images than that. The engine then gets
 // three images of our own, and present() copies them to the driver's.
-enum { GUEST_IMAGES = 3, MAX_IMAGES = 16 };
+enum { GUEST_IMAGES = 3, MAX_IMAGES = 16, MAX_QUEUES = 16 };
 static struct {
     VkPhysicalDevice gpu;
+    VkDevice device;
     VkSwapchainKHR swap;
     VkExtent2D size;
     unsigned real_count, next;
@@ -38,10 +39,20 @@ static struct {
     u32 real_index[GUEST_IMAGES];
     // One of each per driver image.
     VkCommandPool pool;
+    u32 family;
     VkCommandBuffer commands[MAX_IMAGES];
     VkSemaphore copied[MAX_IMAGES];
     VkFence done[MAX_IMAGES];
 } chain;
+
+typedef struct { VkQueue queue; VkDevice device; u32 family; } QueueRef;
+static QueueRef queues[MAX_QUEUES];
+static void drop_chain(void);
+static void clear_queues(VkDevice d)
+{
+    for (unsigned i = 0; i < MAX_QUEUES; ++i)
+        if (queues[i].device == d) { memset(&queues[i], 0, sizeof queues[i]); }
+}
 
 // "adb shell setprop debug.porthub.hades.images 4" and "...hades.bc7 0" imitate
 // a driver that makes more images or can't read BC7 textures.
@@ -50,11 +61,32 @@ static int imitate(const char *name, int otherwise)
     char text[PROP_VALUE_MAX];
     return __system_property_get(name, text) > 0 ? atoi(text) : otherwise;
 }
+static int hides_bc7(VkFormat format)
+{
+    return (format == VK_FORMAT_BC7_UNORM_BLOCK || format == VK_FORMAT_BC7_SRGB_BLOCK) &&
+        !imitate("debug.porthub.hades.bc7", 1);
+}
 static void format_properties(VkPhysicalDevice gpu, VkFormat format, VkFormatProperties *out)
 {
     vkGetPhysicalDeviceFormatProperties(gpu, format, out);
-    if ((format == VK_FORMAT_BC7_UNORM_BLOCK || format == VK_FORMAT_BC7_SRGB_BLOCK) &&
-        !imitate("debug.porthub.hades.bc7", 1)) memset(out, 0, sizeof *out);
+    if (hides_bc7(format)) memset(out, 0, sizeof *out);
+}
+static void format_properties2(VkPhysicalDevice gpu, VkFormat format, VkFormatProperties2 *out)
+{
+    vkGetPhysicalDeviceFormatProperties2(gpu, format, out);
+    if (out && hides_bc7(format)) memset(&out->formatProperties, 0, sizeof out->formatProperties);
+}
+static VkResult image_format_properties(VkPhysicalDevice gpu, VkFormat format, VkImageType type,
+    VkImageTiling tiling, VkImageUsageFlags usage, VkImageCreateFlags flags, VkImageFormatProperties *out)
+{
+    if (hides_bc7(format)) return VK_ERROR_FORMAT_NOT_SUPPORTED;
+    return vkGetPhysicalDeviceImageFormatProperties(gpu, format, type, tiling, usage, flags, out);
+}
+static VkResult image_format_properties2(VkPhysicalDevice gpu, const VkPhysicalDeviceImageFormatInfo2 *info,
+    VkImageFormatProperties2 *out)
+{
+    if (info && hides_bc7(info->format)) return VK_ERROR_FORMAT_NOT_SUPPORTED;
+    return vkGetPhysicalDeviceImageFormatProperties2(gpu, info, out);
 }
 
 static void missing(void *emu, void *data)
@@ -117,6 +149,8 @@ static void save_cache(void)
 static void drop_device(VkDevice d, const void *guest)
 {
     (void)guest;
+    if (chain.device == d) drop_chain();
+    clear_queues(d);
     if (d == warm_device) {
         vkDestroyPipelineCache(d, warm_cache, NULL);
         warm_device = VK_NULL_HANDLE;
@@ -210,37 +244,53 @@ static VkResult allocate(VkDevice d, const VkMemoryAllocateInfo *i, const void *
 { (void)a; return vkAllocateMemory(d, i, NULL, m); }
 static void deallocate(VkDevice d, VkDeviceMemory m, const void *a)
 { (void)a; vkFreeMemory(d, m, NULL); }
-static struct { VkQueue queue; VkDevice device; u32 family; } queues[8];
-static void get_queue(VkDevice d, u32 family, u32 index, VkQueue *out)
+static void register_queue(VkDevice d, u32 family, VkQueue q)
 {
-    vkGetDeviceQueue(d, family, index, out);
-    for (unsigned i = 0; i < 8; ++i)
-        if (!queues[i].queue || queues[i].queue == *out) {
-            queues[i].queue = *out;
+    if (!q) return;
+    for (unsigned i = 0; i < MAX_QUEUES; ++i)
+        if (queues[i].queue == q) {
+            if (queues[i].device == d) queues[i].family = family;
+            return;
+        }
+    for (unsigned i = 0; i < MAX_QUEUES; ++i)
+        if (!queues[i].queue) {
+            queues[i].queue = q;
             queues[i].device = d;
             queues[i].family = family;
             return;
         }
+    fprintf(stderr, "[hades] device queue table full, queue left unregistered\n");
 }
-static unsigned find_queue(VkQueue q)
+static void get_queue(VkDevice d, u32 family, u32 index, VkQueue *out)
 {
-    for (unsigned i = 0; i < 8; ++i) if (queues[i].queue == q) return i;
-    return 0;
+    vkGetDeviceQueue(d, family, index, out);
+    if (out) register_queue(d, family, *out);
 }
-static u32 queue_family(VkQueue q) { return queues[find_queue(q)].family; }
-static void drop_chain(VkDevice d)
+static void get_queue2(VkDevice d, const VkDeviceQueueInfo2 *info, VkQueue *out)
 {
-    if (!chain.swap) return;
-    vkDeviceWaitIdle(d);
-    for (unsigned i = 0; i < GUEST_IMAGES; ++i) {
-        vkDestroyImage(d, chain.image[i], NULL);
-        vkFreeMemory(d, chain.memory[i], NULL);
+    vkGetDeviceQueue2(d, info, out);
+    if (out) register_queue(d, info ? info->queueFamilyIndex : 0, *out);
+}
+static QueueRef *find_queue(VkQueue q)
+{
+    for (unsigned i = 0; i < MAX_QUEUES; ++i) if (queues[i].queue == q) return &queues[i];
+    return NULL;
+}
+static void drop_chain(void)
+{
+    VkDevice d = chain.device;
+    if (d) {
+        vkDeviceWaitIdle(d);
+        for (unsigned i = 0; i < GUEST_IMAGES; ++i) {
+            if (chain.image[i]) vkDestroyImage(d, chain.image[i], NULL);
+            if (chain.memory[i]) vkFreeMemory(d, chain.memory[i], NULL);
+        }
+        for (unsigned i = 0; i < chain.real_count; ++i) {
+            if (chain.copied[i]) vkDestroySemaphore(d, chain.copied[i], NULL);
+            if (chain.done[i]) vkDestroyFence(d, chain.done[i], NULL);
+        }
+        if (chain.pool) vkDestroyCommandPool(d, chain.pool, NULL);
     }
-    for (unsigned i = 0; i < chain.real_count; ++i) {
-        vkDestroySemaphore(d, chain.copied[i], NULL);
-        vkDestroyFence(d, chain.done[i], NULL);
-    }
-    vkDestroyCommandPool(d, chain.pool, NULL);
     VkPhysicalDevice gpu = chain.gpu;
     memset(&chain, 0, sizeof chain);
     chain.gpu = gpu;
@@ -255,6 +305,7 @@ static int memory_type(u32 allowed)
 }
 static VkResult make_chain(VkDevice d, VkSwapchainKHR swap, const VkSwapchainCreateInfoKHR *ci, unsigned count)
 {
+    chain.device = d;
     chain.swap = swap;
     chain.size = ci->imageExtent;
     u32 n = MAX_IMAGES;
@@ -301,15 +352,25 @@ static VkResult make_swap(VkDevice d, const VkSwapchainCreateInfoKHR *ci, const 
     if (copies) local.imageUsage |= VK_IMAGE_USAGE_TRANSFER_DST_BIT;
     VkResult r = vkCreateSwapchainKHR(d, &local, NULL, out);
     u32 count = 0;
-    if (!r) vkGetSwapchainImagesKHR(d, *out, &count, NULL);
+    VkResult counted = r;
+    if (!r) counted = vkGetSwapchainImagesKHR(d, *out, &count, NULL);
     fprintf(stderr, "[hades] swapchain %ux%u result %d, asked for %u images, got %u\n",
             ci->imageExtent.width, ci->imageExtent.height, r, local.minImageCount, count);
-    if (r || count <= GUEST_IMAGES) return r;
-    drop_chain(d);
+    if (r) return r;
+    if (counted != VK_SUCCESS) {
+        vkDestroySwapchainKHR(d, *out, NULL);
+        *out = VK_NULL_HANDLE;
+        return counted;
+    }
+    if (count <= GUEST_IMAGES) {
+        drop_chain();
+        return VK_SUCCESS;
+    }
+    drop_chain();
     r = copies && count <= MAX_IMAGES ? make_chain(d, *out, &local, count) : VK_ERROR_INITIALIZATION_FAILED;
     fprintf(stderr, "[hades] copying %u game images to %u screen images: %d\n", GUEST_IMAGES, count, r);
     if (r) {
-        drop_chain(d);
+        drop_chain();
         vkDestroySwapchainKHR(d, *out, NULL);
         *out = VK_NULL_HANDLE;
     }
@@ -317,17 +378,19 @@ static VkResult make_swap(VkDevice d, const VkSwapchainCreateInfoKHR *ci, const 
 }
 // Copies the engine's image to the driver's, after the work the engine told
 // the presentation to wait for. Returns the semaphore to wait for instead.
-static VkResult copy_frame(VkDevice d, VkQueue q, const VkPresentInfoKHR *info, unsigned mine, u32 real)
+static VkResult copy_frame(VkDevice d, u32 family, VkQueue q, const VkPresentInfoKHR *info, unsigned mine, u32 real)
 {
     VkResult r;
+    if (d != chain.device || !chain.swap || real >= chain.real_count || mine >= GUEST_IMAGES) return VK_ERROR_DEVICE_LOST;
     if (!chain.pool) {
+        chain.family = family;
         VkCommandPoolCreateInfo pi = {.sType = VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO,
-            .flags = VK_COMMAND_POOL_CREATE_RESET_COMMAND_BUFFER_BIT, .queueFamilyIndex = queue_family(q)};
+            .flags = VK_COMMAND_POOL_CREATE_RESET_COMMAND_BUFFER_BIT, .queueFamilyIndex = family};
         if ((r = vkCreateCommandPool(d, &pi, NULL, &chain.pool))) return r;
         VkCommandBufferAllocateInfo ai = {.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO,
             .commandPool = chain.pool, .level = VK_COMMAND_BUFFER_LEVEL_PRIMARY, .commandBufferCount = chain.real_count};
         if ((r = vkAllocateCommandBuffers(d, &ai, chain.commands))) return r;
-    }
+    } else if (chain.family != family) return VK_ERROR_DEVICE_LOST;
     if ((r = vkWaitForFences(d, 1, &chain.done[real], VK_TRUE, UINT64_MAX)) ||
         (r = vkResetFences(d, 1, &chain.done[real]))) return r;
     VkCommandBuffer c = chain.commands[real];
@@ -443,13 +506,19 @@ static VkResult present(VkQueue q, const VkPresentInfoKHR *info)
     VkResult r;
     if (chain.swap && info->swapchainCount == 1 && info->pSwapchains[0] == chain.swap) {
         unsigned mine = info->pImageIndices[0];
-        u32 real = chain.real_index[mine];
+        u32 real = mine < GUEST_IMAGES ? chain.real_index[mine] : 0;
         VkPresentInfoKHR local = *info;
         local.waitSemaphoreCount = 1;
         local.pWaitSemaphores = &chain.copied[real];
         local.pImageIndices = &real;
-        r = copy_frame(queues[find_queue(q)].device, q, info, mine, real);
-        if (r == VK_SUCCESS) r = vkQueuePresentKHR(q, &local);
+        QueueRef *entry = find_queue(q);
+        if (!entry || entry->device != chain.device || mine >= GUEST_IMAGES) {
+            fprintf(stderr, "[hades] present on an unregistered queue or image\n");
+            r = VK_ERROR_DEVICE_LOST;
+        } else {
+            r = copy_frame(entry->device, entry->family, q, info, mine, real);
+            if (r == VK_SUCCESS) r = vkQueuePresentKHR(q, &local);
+        }
     } else r = vkQueuePresentKHR(q, info);
     input_frame();
     if (frames == 0) save_cache();
@@ -500,19 +569,19 @@ static void drop_pipeline(VkDevice d, VkPipeline p, const void *a)
 static void drop_swap(VkDevice d, VkSwapchainKHR s, const void *a)
 {
     (void)a;
-    if (s == chain.swap) drop_chain(d);
+    if (s == chain.swap) drop_chain();
     vkDestroySwapchainKHR(d, s, NULL);
 }
 
 #define ENTRY(n, f) {{"vulkan-1.dll", #n, (void *)(f), 0}, NULL}
-#define DIRECT(n) ENTRY(n, n)
+#define DIRECT(n) ENTRY(n, NULL)
 static struct { bx_import_t im; void *bridge; } commands[] = {
     ENTRY(vkCreateDebugReportCallbackEXT, create_report),
-    ENTRY(vkGetPhysicalDeviceFeatures2KHR, vkGetPhysicalDeviceFeatures2),
-    ENTRY(vkGetPhysicalDeviceProperties2KHR, vkGetPhysicalDeviceProperties2),
-    ENTRY(vkGetPhysicalDeviceMemoryProperties2KHR, vkGetPhysicalDeviceMemoryProperties2),
-    ENTRY(vkGetPhysicalDeviceFormatProperties2KHR, vkGetPhysicalDeviceFormatProperties2),
-    ENTRY(vkGetPhysicalDeviceQueueFamilyProperties2KHR, vkGetPhysicalDeviceQueueFamilyProperties2),
+    ENTRY(vkGetPhysicalDeviceFeatures2KHR, NULL),
+    ENTRY(vkGetPhysicalDeviceProperties2KHR, NULL),
+    ENTRY(vkGetPhysicalDeviceMemoryProperties2KHR, NULL),
+    ENTRY(vkGetPhysicalDeviceFormatProperties2KHR, format_properties2),
+    ENTRY(vkGetPhysicalDeviceQueueFamilyProperties2KHR, NULL),
     ENTRY(vkCreateInstance, create_instance),
     ENTRY(vkGetInstanceProcAddr, instance_proc),
     ENTRY(vkGetDeviceProcAddr, device_proc),
@@ -524,15 +593,16 @@ static struct { bx_import_t im; void *bridge; } commands[] = {
     DIRECT(vkGetPhysicalDeviceFeatures),
     DIRECT(vkGetPhysicalDeviceProperties),
     ENTRY(vkGetPhysicalDeviceFormatProperties, format_properties),
-    DIRECT(vkGetPhysicalDeviceImageFormatProperties),
+    ENTRY(vkGetPhysicalDeviceImageFormatProperties, image_format_properties),
     DIRECT(vkGetPhysicalDeviceMemoryProperties),
     DIRECT(vkGetPhysicalDeviceQueueFamilyProperties),
     DIRECT(vkGetPhysicalDeviceSparseImageFormatProperties),
     DIRECT(vkEnumeratePhysicalDeviceGroups),
     DIRECT(vkGetPhysicalDeviceFeatures2),
     DIRECT(vkGetPhysicalDeviceProperties2),
-    DIRECT(vkGetPhysicalDeviceFormatProperties2),
-    DIRECT(vkGetPhysicalDeviceImageFormatProperties2),
+    ENTRY(vkGetPhysicalDeviceFormatProperties2, format_properties2),
+    ENTRY(vkGetPhysicalDeviceImageFormatProperties2, image_format_properties2),
+    ENTRY(vkGetPhysicalDeviceImageFormatProperties2KHR, image_format_properties2),
     DIRECT(vkGetPhysicalDeviceMemoryProperties2),
     DIRECT(vkGetPhysicalDeviceQueueFamilyProperties2),
     DIRECT(vkGetPhysicalDeviceSparseImageFormatProperties2),
@@ -546,19 +616,20 @@ static struct { bx_import_t im; void *bridge; } commands[] = {
     ENTRY(vkAllocateMemory, allocate), ENTRY(vkFreeMemory, deallocate),
     ENTRY(vkCreateSwapchainKHR, make_swap), ENTRY(vkDestroySwapchainKHR, drop_swap),
     ENTRY(vkGetSwapchainImagesKHR, swap_images), ENTRY(vkAcquireNextImageKHR, acquire), ENTRY(vkQueuePresentKHR, present),
-    ENTRY(vkGetDeviceQueue, get_queue), DIRECT(vkDeviceWaitIdle), DIRECT(vkQueueWaitIdle), DIRECT(vkQueueSubmit),
+    ENTRY(vkGetDeviceQueue, get_queue), ENTRY(vkGetDeviceQueue2, get_queue2),
+    DIRECT(vkDeviceWaitIdle), DIRECT(vkQueueWaitIdle), DIRECT(vkQueueSubmit),
     DIRECT(vkAllocateCommandBuffers), DIRECT(vkFreeCommandBuffers), DIRECT(vkResetCommandPool),
     DIRECT(vkBeginCommandBuffer), DIRECT(vkEndCommandBuffer), DIRECT(vkResetCommandBuffer),
     ENTRY(vkCreateDescriptorUpdateTemplateKHR, make_DescriptorUpdateTemplate),
     ENTRY(vkDestroyDescriptorUpdateTemplateKHR, drop_DescriptorUpdateTemplate),
-    ENTRY(vkUpdateDescriptorSetWithTemplateKHR, vkUpdateDescriptorSetWithTemplate),
+    ENTRY(vkUpdateDescriptorSetWithTemplateKHR, NULL),
     DIRECT(vkUpdateDescriptorSetWithTemplate),
     DIRECT(vkAllocateDescriptorSets), DIRECT(vkUpdateDescriptorSets), DIRECT(vkFreeDescriptorSets),
     DIRECT(vkResetDescriptorPool), DIRECT(vkGetFenceStatus), DIRECT(vkWaitForFences), DIRECT(vkResetFences),
     DIRECT(vkGetBufferMemoryRequirements), DIRECT(vkGetImageMemoryRequirements),
     DIRECT(vkGetBufferMemoryRequirements2), DIRECT(vkGetImageMemoryRequirements2),
-    ENTRY(vkGetBufferMemoryRequirements2KHR, vkGetBufferMemoryRequirements2),
-    ENTRY(vkGetImageMemoryRequirements2KHR, vkGetImageMemoryRequirements2),
+    ENTRY(vkGetBufferMemoryRequirements2KHR, NULL),
+    ENTRY(vkGetImageMemoryRequirements2KHR, NULL),
     DIRECT(vkBindBufferMemory), DIRECT(vkBindImageMemory), DIRECT(vkMapMemory), DIRECT(vkUnmapMemory),
     DIRECT(vkFlushMappedMemoryRanges), DIRECT(vkInvalidateMappedMemoryRanges),
     DIRECT(vkCmdPipelineBarrier), DIRECT(vkCmdClearColorImage), DIRECT(vkCmdClearDepthStencilImage),
@@ -585,6 +656,12 @@ static void *resolve(const char *name)
     for (size_t i = 0; i < sizeof commands / sizeof commands[0]; ++i) {
         if (strcmp(commands[i].im.name, name)) continue;
         pthread_mutex_lock(&lock);
+        if (!commands[i].im.fn) commands[i].im.fn = hades_vk_lookup(name);
+        if (!commands[i].im.fn) {
+            pthread_mutex_unlock(&lock);
+            fprintf(stderr, "[hades] Vulkan command unavailable: %s\n", name);
+            return NULL;
+        }
         if (!commands[i].bridge) commands[i].bridge = bx_import_bridge(&commands[i].im);
         void *p = commands[i].bridge;
         pthread_mutex_unlock(&lock);

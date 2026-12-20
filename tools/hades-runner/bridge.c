@@ -56,10 +56,10 @@ static struct { bx_import_t im; void *bridge; } entries[] = {
     ENTRY(vkCreateWin32SurfaceKHR, create_surface),
     ENTRY(vkDestroySurfaceKHR, destroy_surface),
     ENTRY(vkGetPhysicalDeviceWin32PresentationSupportKHR, presentation),
-    ENTRY(vkGetPhysicalDeviceSurfaceSupportKHR, vkGetPhysicalDeviceSurfaceSupportKHR),
-    ENTRY(vkGetPhysicalDeviceSurfaceCapabilitiesKHR, vkGetPhysicalDeviceSurfaceCapabilitiesKHR),
-    ENTRY(vkGetPhysicalDeviceSurfaceFormatsKHR, vkGetPhysicalDeviceSurfaceFormatsKHR),
-    ENTRY(vkGetPhysicalDeviceSurfacePresentModesKHR, vkGetPhysicalDeviceSurfacePresentModesKHR),
+    ENTRY(vkGetPhysicalDeviceSurfaceSupportKHR, NULL),
+    ENTRY(vkGetPhysicalDeviceSurfaceCapabilitiesKHR, NULL),
+    ENTRY(vkGetPhysicalDeviceSurfaceFormatsKHR, NULL),
+    ENTRY(vkGetPhysicalDeviceSurfacePresentModesKHR, NULL),
 };
 
 void *hades_wsi_proc(const char *name)
@@ -69,7 +69,8 @@ void *hades_wsi_proc(const char *name)
     for (size_t i = 0; i < sizeof entries / sizeof entries[0]; ++i) {
         if (strcmp(name, entries[i].im.name)) continue;
         pthread_mutex_lock(&lock);
-        if (!entries[i].bridge) entries[i].bridge = bx_import_bridge(&entries[i].im);
+        if (!entries[i].im.fn) entries[i].im.fn = hades_vk_lookup(name);
+        if (!entries[i].bridge && entries[i].im.fn) entries[i].bridge = bx_import_bridge(&entries[i].im);
         void *bridge = entries[i].bridge;
         pthread_mutex_unlock(&lock);
         return bridge;

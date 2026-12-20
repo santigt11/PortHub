@@ -35,21 +35,50 @@ static int usable_gpu(VkPhysicalDevice gpu)
     return swapchain;
 }
 
-JNIEXPORT jboolean JNICALL
-Java_dev_porthub_hadesprobe_SetupActivity_driverReady(JNIEnv *env, jclass cls)
+static char probed_gpu[256];
+
+static int probe_vulkan(void)
 {
     const char *extensions[] = {VK_KHR_SURFACE_EXTENSION_NAME, VK_KHR_ANDROID_SURFACE_EXTENSION_NAME};
     VkApplicationInfo app = {.sType = VK_STRUCTURE_TYPE_APPLICATION_INFO, .apiVersion = VK_API_VERSION_1_1};
     VkInstanceCreateInfo info = {.sType = VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO,
         .pApplicationInfo = &app, .enabledExtensionCount = 2, .ppEnabledExtensionNames = extensions};
     VkInstance instance;
-    if (vkCreateInstance(&info, NULL, &instance) != VK_SUCCESS) return JNI_FALSE;
+    if (vkCreateInstance(&info, NULL, &instance) != VK_SUCCESS) return 0;
     uint32_t n = 1;
     VkPhysicalDevice gpu;
     VkResult result = vkEnumeratePhysicalDevices(instance, &n, &gpu);
     int supported = (result == VK_SUCCESS || result == VK_INCOMPLETE) && n && usable_gpu(gpu);
+    if (supported) {
+        VkPhysicalDeviceProperties props;
+        vkGetPhysicalDeviceProperties(gpu, &props);
+        snprintf(probed_gpu, sizeof probed_gpu, "%s", props.deviceName);
+    }
     vkDestroyInstance(instance, NULL);
     return supported;
+}
+
+JNIEXPORT jboolean JNICALL
+Java_dev_porthub_hadesprobe_SetupActivity_driverReady(JNIEnv *env, jclass cls)
+{
+    (void)env;
+    (void)cls;
+    hades_vk_ensure();
+    if (!hades_vk_ready()) return JNI_FALSE;
+    if (probe_vulkan()) {
+        // AdrenoTools falls back to Android's driver without saying so when the selected one can't load.
+        if (hades_vk_using_custom() && !hades_vk_selected_loaded()) {
+            if (!hades_vk_fallback("selected driver was not loaded")) return JNI_FALSE;
+            return probe_vulkan() ? JNI_TRUE : JNI_FALSE;
+        }
+        if (hades_vk_using_custom()) hades_vk_write_used(probed_gpu);
+        return JNI_TRUE;
+    }
+    if (hades_vk_using_custom()) {
+        if (!hades_vk_fallback("selected driver failed to start Vulkan 1.1")) return JNI_FALSE;
+        return probe_vulkan() ? JNI_TRUE : JNI_FALSE;
+    }
+    return JNI_FALSE;
 }
 
 int hades_probe(int argc, char **argv);

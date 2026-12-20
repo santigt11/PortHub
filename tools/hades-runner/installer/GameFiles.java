@@ -19,7 +19,7 @@ public final class GameFiles {
             long total = in.readLong(), bytes = 0;
             if (total < 0) throw new IOException("Invalid download size");
             byte[] sha = new byte[32];
-            byte[] buffer = new byte[131072];
+            byte[] buffer = new byte[1 << 20];
             for (int i = 0; i < count; i++) {
                 String name = in.readUTF(), dest = in.readUTF();
                 long length = in.readLong();
