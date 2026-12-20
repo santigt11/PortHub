@@ -438,4 +438,3 @@ void hades_vk_ensure(void)
     vk_custom_user = 0;
     load_symbols(system);
 }
-

@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- PortHub replaces this with the game's title when it builds the game (ItbBuilder.TEMPLATE_TITLE). -->
+    <string name="app_name">PortHub Into the Breach title placeholder</string>
+    <string name="storage_needed">This game keeps its files and saves in Internal storage/PortHub. Allow storage access in the app\'s settings, then open it again.</string>
+</resources>

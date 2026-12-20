@@ -1,0 +1,6 @@
+libstdc++.so.6 and libgcc_s.so.1 are GCC runtime libraries.
+Copyright (C) Free Software Foundation, Inc.
+Licensed under the GNU General Public License version 3 or later with the
+GCC Runtime Library Exception, version 3.1.
+See https://www.gnu.org/licenses/gcc-exception-3.1.html and the GNU GPL v3
+included in PortHub's LICENSE file for the full terms.

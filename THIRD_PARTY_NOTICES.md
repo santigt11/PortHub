@@ -30,6 +30,8 @@ following third-party software, each under its own licence. All of them are comp
 | `libc++_shared.so` | The Android NDK's LLVM libc++, used by `libporthub_macos.so` | Apache-2.0 with LLVM exception |
 | `libgpuprobe.so`, `libhook_impl.so`, `libmain_hook.so` | `tools/gpu-probe` and AdrenoTools (https://github.com/bylaws/libadrenotools, commit `8fae8ce`, with linkernsbypass), which is also part of `libporthub_macos.so` and `libporthub_kdvkshim.so`; full licence in `app/src/main/assets/adrenotools-LICENSE.txt` | BSD-2-Clause (AdrenoTools, linkernsbypass) |
 | `libporthub_keepdriving.so`, `libporthub_kdvkloader.so`, `libporthub_kdvkshim.so` | `tools/keepdriving-runner`; `libporthub_keepdriving.so` embeds Box64 v0.4.4 (https://github.com/ptitSeb/box64, full licence in `app/src/main/assets/keepdriving/Box64-LICENSE.txt`) and PortHub's PE loader/Win32 shims, and `libporthub_kdvkshim.so` adds AdrenoTools with linkernsbypass | MIT (Box64), BSD-2-Clause (AdrenoTools, linkernsbypass) |
+| `libporthub_itb.so` | `IntoTheBreach-Port/runner` (Box64 embedded ELF runner, SDL2 stand-in, glibc compat and `bxembed`; full Box64 licence in `app/src/main/assets/itb/Box64-LICENSE.txt`) | MIT (Box64 and runner sources) |
+| `libgl4es.so` | `IntoTheBreach-Port/third_party/gl4es` (gl4es); full licence in `app/src/main/assets/itb/gl4es-LICENSE.txt` | MIT |
 | `libunityprep.so` | `tools/unity-runner/patcher`, compiled with .NET Native AOT; uses Mono.Cecil (https://github.com/jbevain/cecil) and K4os.Compression.LZ4 (https://github.com/MiloszKrajewski/K4os.Compression.LZ4) | MIT (.NET runtime, Mono.Cecil, K4os LZ4) |
 | `libmistriamods.so` | `tools/mistria-mods`, compiled with .NET Native AOT from Mods of Mistria Installer (https://github.com/Garethp/Mods-of-Mistria-Installer, v0.19.0-beta-1); uses Tomlyn, Newtonsoft.Json, SharpCompress, Esprima and SixLabors.ImageSharp | GPL-3.0 (Mods of Mistria Installer), MIT (.NET runtime, Tomlyn, Newtonsoft.Json, SharpCompress), BSD-3-Clause (Esprima), Apache-2.0 under the Six Labors Split License (ImageSharp, for open source) |
 
@@ -38,6 +40,8 @@ No graphics driver is part of PortHub. The player adds driver packages themselve
 ## Other
 
 - `app/src/main/assets/keepdriving/dxvk/{dxgi.dll,d3d11.dll}` are DXVK 3.2.1 (https://github.com/doitsujin/dxvk), zlib/libpng licence; full licence in `app/src/main/assets/keepdriving/dxvk/LICENSE.txt`.
+- `app/src/main/assets/itb/x64/{libstdc++.so.6,libgcc_s.so.1}` are GCC runtime libraries (GPL-3.0-or-later with the GCC Runtime Library Exception 3.1); notice in `app/src/main/assets/itb/libstdc++-LICENSE.txt`.
+- `app/src/main/assets/itb/{gl4es-LICENSE.txt,Box64-LICENSE.txt}` cover the ITB runner's gl4es and Box64 components; FMOD libraries are not shipped in PortHub (they are fetched at setup with `FmodFiles` from a pinned public archive, like Hades).
 - `app/src/main/assets/ports/pop-*-controls.dex` are each two classes of pop-sot-android and pop-ww-android (https://github.com/Cleverdee, MIT, Copyright (c) 2026 Dhaiwat Pandya) with the changes in `tools/pop-controls/controls.patch`; full licence in `app/src/main/assets/ports/pop-sot-LICENSE.txt`.
 - `tools/unity-runner/patcher/layouts-*.json` are Unity type layouts taken from UnityPy (https://github.com/K0lb3/UnityPy, MIT).
 - The Gradle wrapper (`gradlew`, `gradle-wrapper.jar`) is Apache-2.0.
