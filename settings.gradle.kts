@@ -24,3 +24,7 @@ project(":home-template").projectDir = file("tools/home-app/template")
 // Template APK for games run by the macOS runner (see tools/macos-runner/template).
 include(":macos-template")
 project(":macos-template").projectDir = file("tools/macos-runner/template")
+// Template APK for Keep Driving run by PortHub's Box64 + DXVK runner (see tools/keepdriving-runner/template).
+include(":keepdriving-template")
+project(":keepdriving-template").projectDir = file("tools/keepdriving-runner/template")
+

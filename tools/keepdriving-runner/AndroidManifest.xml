@@ -1,0 +1,17 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="dev.porthub.kdprobe"
+    android:versionCode="1" android:versionName="0.1">
+    <uses-sdk android:minSdkVersion="31" android:targetSdkVersion="35"/>
+    <uses-feature android:name="android.hardware.vulkan.version" android:version="0x00401000" android:required="true"/>
+    <application android:allowBackup="false" android:debuggable="true" android:extractNativeLibs="true"
+        android:label="Keep Driving Probe" android:theme="@android:style/Theme.NoTitleBar.Fullscreen">
+        <activity android:name="dev.porthub.kdprobe.GameActivity" android:screenOrientation="landscape"
+            android:launchMode="singleTask" android:configChanges="orientation|screenSize|keyboardHidden"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN"/>
+                <category android:name="android.intent.category.LAUNCHER"/>
+            </intent-filter>
+            <meta-data android:name="android.app.lib_name" android:value="kdprobe"/>
+        </activity>
+    </application>
+</manifest>

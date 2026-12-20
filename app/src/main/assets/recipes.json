@@ -5286,6 +5286,39 @@
       },
       "experimental": true,
       "notes": "Runs the Windows version on Unity's own Android player, with its Direct3D 11 shaders converted to OpenGL ES 3 and PortHub's patches. PortHub builds the game's app on this device: the first time it downloads Unity's Android player (about 560 MB) and reads part of Unity's Linux Editor download for Mono's libraries (about 690 MB). It copies the game's bundles and sound banks (3.7 GB) to Internal storage/PortHub/Risk of Rain 2 and converts their shaders, which takes a long while the first time; the download itself is 3.9 GB, so keep about 9 GB free. Allow storage access when the game asks. Sound comes from PortHub's own player in place of Wwise. Steam is switched off: single-player only, no achievements, DLC shows as not owned; the cloud button copies your Steam Cloud profiles to the device (download only). Loading takes about two minutes."
+    },
+    {
+      "id": "keep-driving",
+      "name": "Keep Driving (PortHub Box64 runner)",
+      "game": "Keep Driving",
+      "steamAppIds": [
+        2756920
+      ],
+      "steam": {
+        "os": "windows",
+        "branches": [
+          "public"
+        ]
+      },
+      "apk": {
+        "packageName": "dev.porthub.keepdriving"
+      },
+      "data": {
+        "mode": "shared",
+        "target": "PortHub/Keep Driving/Game",
+        "move": true,
+        "requiredFiles": [
+          "KeepDriving.exe",
+          "data.win"
+        ]
+      },
+      "saves": {
+        "cloud": "%WinAppDataLocal%KeepDriving/",
+        "target": "PortHub/Keep Driving/Saves"
+      },
+      "keepDriving": {},
+      "experimental": true,
+      "notes": "Runs the game's Windows build with PortHub's Box64 + DXVK runner on Vulkan: no Wine and no desktop container. The game files move to Internal storage/PortHub/Keep Driving/Game (about 733 MB) and saves go to Internal storage/PortHub/Keep Driving/Saves, so they survive reinstalling the app. Needs a 64-bit ARM device, Android 12 or later and Vulkan 1.1. Use a controller (GameMaker's XInput works natively) or the on-screen touch gamepad; a free finger works as the mouse for menus. The Graphics settings can use another Vulkan driver from the driver library (for example RADV Xclipse on Xclipse GPUs, or Turnip on Adreno, added as an AdrenoTools .zip); Android's own Vulkan driver is the fallback. Allow storage access when the game asks. The runner was tested with a standalone probe on a Galaxy S24 FE (Exynos 2400e, Xclipse 940, Android 17, RADV Xclipse); the PortHub-built app still needs a device test."
     }
   ]
 }

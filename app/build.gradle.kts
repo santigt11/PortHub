@@ -107,6 +107,12 @@ val macosTemplateAsset = tasks.register<TemplateAsset>("macosTemplateAsset") {
     apkDir.set(project(":macos-template").layout.buildDirectory.dir("outputs/apk/release"))
     assetPath.set("macos/macos-template.apk")
 }
+/** The Keep Driving runner's template (tools/keepdriving-runner/template) as keepdriving/keepdriving-template.apk. */
+val keepDrivingTemplateAsset = tasks.register<TemplateAsset>("keepDrivingTemplateAsset") {
+    dependsOn(":keepdriving-template:assembleRelease")
+    apkDir.set(project(":keepdriving-template").layout.buildDirectory.dir("outputs/apk/release"))
+    assetPath.set("keepdriving/keepdriving-template.apk")
+}
 /** Sends DepotDownloader's file writes through dev.porthub.steam.SlowCard, which says why. */
 abstract class PacedWrites : AsmClassVisitorFactory<InstrumentationParameters.None> {
     override fun isInstrumentable(classData: ClassData) = classData.className.removePrefix("in.dragonbra.javasteam.depotdownloader.DepotDownloader\$") in
@@ -176,6 +182,7 @@ androidComponents {
     onVariants { it.instrumentation.transformClassesWith(PacedWrites::class.java, InstrumentationScope.ALL) {} }
     onVariants { variant ->
         variant.sources.assets?.addGeneratedSourceDirectory(macosTemplateAsset, TemplateAsset::outDir)
+        variant.sources.assets?.addGeneratedSourceDirectory(keepDrivingTemplateAsset, TemplateAsset::outDir)
         variant.sources.assets?.addGeneratedSourceDirectory(unityTemplateAsset, TemplateAsset::outDir)
         variant.sources.assets?.addGeneratedSourceDirectory(homeTemplateAsset, TemplateAsset::outDir)
     }
