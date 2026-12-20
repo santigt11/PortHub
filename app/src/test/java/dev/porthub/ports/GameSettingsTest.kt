@@ -82,7 +82,11 @@ class GameSettingsTest {
         assertTrue(SettingsSpec(1, listOf(o)).usable(recipe("etg-unity")).isEmpty())
         val fps = recipe("etg-unity").settings!!.options.single()
         assertTrue(SettingsSpec(1, listOf(fps)).usable(g).isEmpty())
-        assertTrue("not a Mono game", SettingsSpec(1, listOf(fps)).usable(recipe("tunic-unity")).isEmpty())
+        // El loader IL2CPP obedece el límite de FPS (opción fps), pero no otras opciones de runner (p. ej. altura).
+        val tunicFps = SettingsSpec(1, listOf(fps))
+        assertTrue(tunicFps.usable(recipe("tunic-unity")).isNotEmpty())
+        val tunicHeight = SettingsSpec(1, listOf(fps.copy(choices = fps.choices.map { it.copy(runner = mapOf("height" to 720)) })))
+        assertTrue(tunicHeight.usable(recipe("tunic-unity")).isEmpty())
         assertFalse(fps.copy(choices = fps.choices + ChoiceSpec("0", "0", runner = mapOf("fps" to 1))).valid)
         assertFalse(fps.copy(choices = fps.choices + ChoiceSpec("x", "x", runner = mapOf("other" to 60))).valid)
     }

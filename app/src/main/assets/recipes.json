@@ -4430,8 +4430,6 @@
       "apk": { "packageName": "dev.porthub.hades2" },
       "data": { "mode": "shared", "target": "PortHub/Hades II/Game", "move": true, "requiredFiles": ["Hades II.app/Contents/MacOS/Hades II"] },
       "macos": {
-        "packageName": "dev.porthub.hades2",
-        "root": "PortHub/Hades II/Game",
         "exe": "Hades II.app/Contents/MacOS/Hades II",
         "home": "PortHub/Hades II/Home"
       },

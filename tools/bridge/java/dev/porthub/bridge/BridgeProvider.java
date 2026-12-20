@@ -68,6 +68,8 @@ public final class BridgeProvider extends ContentProvider {
                 || driver[0].equals(Starts.line(c, Starts.STARTING, 0)) && !running(c)));
             // What the game said it drew with the last time. Empty: it didn't.
             out.putString("driverUsed", Starts.line(c, Starts.DRIVER_USED, 0));
+            // El driver elegido no se pudo cargar y el proxy cayó al de Android: motivo, si lo hubo.
+            out.putString("driverError", Starts.driverError(c, driver));
         } else if ("safe".equals(method)) {
             // The next start, if it comes soon, leaves out the settings and the driver.
             Starts.write(getContext(), Starts.SAFE, "1");
@@ -180,6 +182,7 @@ public final class BridgeProvider extends ContentProvider {
         }
         // The player's new choice gets a fresh start.
         Starts.file(c, Starts.DRIVER_FAILED).delete();
+        Starts.file(c, Starts.DRIVER_STATUS).delete();
         Starts.file(c, Starts.STARTING).delete();
         String[] kept = Starts.driver(c);
         return kept == null ? "" : kept[0];

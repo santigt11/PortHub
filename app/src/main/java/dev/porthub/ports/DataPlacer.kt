@@ -66,6 +66,10 @@ class DataPlacer(private val context: Context) {
             check(hasAllFilesAccess()) { "PortHub needs ${FileAccess.label} to write to shared storage" }
             val root = plan.files.firstOrNull()?.let { rootFor(spec, it.first) } ?: sharedRoot()
             val dest = File(root, requireNotNull(spec.target))
+            val gate = ProgressGate()
+            fun report(p: Float, name: String) {
+                if (gate.ready(p >= 1f)) onProgress(p, name)
+            }
             spec.love?.let { love ->
                 // A LÖVE game inside a Windows .exe: write it out as a .love (patched), nothing else to copy.
                 val exe = plan.files.firstOrNull { (_, rel) -> rel.equals(love.exe, ignoreCase = true) }?.first
@@ -74,7 +78,7 @@ class DataPlacer(private val context: Context) {
                 check(exe.length() < free) {
                     "Not enough free storage: the game needs up to ${exe.length() shr 20} MB, ${free shr 20} MB free."
                 }
-                LoveArchive.extract(exe, File(dest, love.out), love) { p -> ensureActive(); onProgress(p, love.out) }
+                LoveArchive.extract(exe, File(dest, love.out), love) { p -> ensureActive(); report(p, love.out) }
                 return@withContext dest
             }
             spec.zipAs?.let { name ->
@@ -83,7 +87,7 @@ class DataPlacer(private val context: Context) {
                     "Not enough free storage: the ZIP needs up to ${plan.totalBytes shr 20} MB, ${free shr 20} MB free."
                 }
                 dest.mkdirs()
-                writeZip(plan, File(dest, name)) { done -> ensureActive(); onProgress(ratio(done, plan.totalBytes), name) }
+                writeZip(plan, File(dest, name)) { done -> ensureActive(); report(ratio(done, plan.totalBytes), name) }
                 return@withContext dest
             }
             checkReachable(dest, spec)
@@ -103,7 +107,7 @@ class DataPlacer(private val context: Context) {
             var done = 0L
             for ((folder, name) in spec.pack) {
                 val before = done
-                packFolder(plan, folder, File(dest, name), spec.edits) { n -> ensureActive(); done = before + n; onProgress(ratio(done, plan.totalBytes), name) }
+                packFolder(plan, folder, File(dest, name), spec.edits) { n -> ensureActive(); done = before + n; report(ratio(done, plan.totalBytes), name) }
             }
             for ((file, rel) in plan.files) {
                 ensureActive()
@@ -114,24 +118,27 @@ class DataPlacer(private val context: Context) {
                     out.parentFile?.mkdirs()
                     out.writeBytes(edited(file, rel, edits))
                     done += file.length()
+                    report(ratio(done, plan.totalBytes), rel)
                     continue
                 }
                 // Skip only files already copied from this exact source (same size, not older).
                 if (out.exists() && out.length() == file.length() && out.lastModified() >= file.lastModified() && unchanged(file)) {
-                    done += file.length(); continue
+                    done += file.length()
+                    report(ratio(done, plan.totalBytes), rel)
+                    continue
                 }
                 out.parentFile?.mkdirs()
                 val size = file.length()
                 if (spec.move) {
                     // Same storage, but Android/data is mounted apart from shared storage, so renaming may fail.
                     if (!file.renameTo(out) || out.length() != size) {
-                        file.inputStream().use { i -> out.outputStream().use { o -> i.copyTo(o, 1 shl 20) } }
+                        copyFileFast(file, out)
                         check(out.length() == size) { "Couldn't copy $rel (${out.length()} of $size bytes written)" }
                         file.delete()
                     }
-                } else file.inputStream().use { i -> out.outputStream().use { o -> i.copyTo(o, 1 shl 20) } }
+                } else copyFileFast(file, out)
                 done += size
-                onProgress(ratio(done, plan.totalBytes), rel)
+                report(ratio(done, plan.totalBytes), rel)
             }
             writeDefaults(dest, spec)
             dest
@@ -181,6 +188,7 @@ class DataPlacer(private val context: Context) {
             }
         }
         var done = 0L
+        val gate = ProgressGate()
         for ((file, rel) in files) {
             ensureActive()
             if (rel !in done0) {
@@ -188,10 +196,12 @@ class DataPlacer(private val context: Context) {
                 val parent = dirFor((base + rel).substringBeforeLast('/', ""))
                 existing(rel)?.let { DocumentsContract.deleteDocument(resolver, it.uri) }
                 val doc = DocumentsContract.createDocument(resolver, parent, "application/octet-stream", name) ?: error("Can't create $rel")
-                resolver.openOutputStream(doc, "w")!!.use { o -> file.inputStream().use { it.copyTo(o, 1 shl 20) } }
+                resolver.openOutputStream(doc, "w")!!.use { o ->
+                    file.inputStream().use { it.copyTo(o, bufferSizeFor(file.length())) }
+                }
             }
             done += file.length()
-            onProgress(ratio(done, plan.totalBytes), rel)
+            if (gate.ready(done >= plan.totalBytes)) onProgress(ratio(done, plan.totalBytes), rel)
         }
     }
 

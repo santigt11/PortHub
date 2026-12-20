@@ -133,7 +133,7 @@ internal fun GameSettingsPage(
     val tabs = SettingsTab.entries.filter {
         when (it) {
             SettingsTab.GRAPHICS -> ownDriver || laterDriver || options.any { o -> o.tab == OptionTab.GRAPHICS }
-            SettingsTab.CONTROLS -> r.touch || r.needsController || options.any { o -> o.tab == OptionTab.CONTROLS }
+            SettingsTab.CONTROLS -> r.touch || options.any { o -> o.tab == OptionTab.CONTROLS }
             SettingsTab.MODS -> mods != null
             SettingsTab.SAVES -> here && game.steamAppId != null
             SettingsTab.ADVANCED -> true
@@ -156,7 +156,7 @@ internal fun GameSettingsPage(
                     r, here, status, driversChanged, onSetUp = { onSetUp(r); onDone() }, onChanged = { driversChanged += 1 },
                 )
                 if (tab == SettingsTab.GRAPHICS && laterDriver) FlatRow("Graphics driver", later = "Android's own. Choosing another isn't ready for this game yet.")
-                if (tab == SettingsTab.CONTROLS && (r.touch || r.needsController)) TouchSetting(r, here, status, onSetUp = { onSetUp(r); onDone() })
+                if (tab == SettingsTab.CONTROLS && r.touch) TouchSetting(r, here, status, onSetUp = { onSetUp(r); onDone() })
                 OptionsTab(
                     options.filter { (it.tab == OptionTab.GRAPHICS) == (tab == SettingsTab.GRAPHICS) }, values,
                     waiting = remember(r, changed) { s.gameSettings.waiting(r, GameSettings.LAUNCH) },
@@ -219,7 +219,7 @@ internal fun GameSettingsPage(
                     value = if (here) withContext(Dispatchers.IO) { actions.branchInPlace(r, game) } else null
                 }
                 AdvancedTab(
-                    builds = r.unity != null || r.macos != null || r.embed != null, installed = here, cache = cache,
+                    builds = r.ownApp || r.embed != null, installed = here, cache = cache,
                     jobs = listOfNotNull(jobs[actions.setupKey(r)], jobs[actions.reportKey(r)], cleared),
                     onSetUp = { onSetUp(r) }.takeIf { r.unavailable == null && !game.isUnowned },
                     onClear = { actions.clearBuildCache(r) }, onReport = { actions.exportReport(game, r) },

@@ -23,6 +23,62 @@ class SteamCloudPathTest {
         assertNull(SteamCloudSaves.localPath("%GameInstall%Saves/../../evil", spec))
     }
 
+    @Test fun stripFoldersLeavesOutTheSteamAccountFolder() {
+        val spec = SaveSpec(
+            cloud = "%WinAppDataLocalLow%TheGameKitchen/Blasphemous/Savegames/",
+            target = "PortHub/Blasphemous/Saves/Savegames",
+            stripFolders = 1,
+        )
+        assertEquals(
+            "savegame_0.save",
+            SteamCloudSaves.localPath("%WinAppDataLocalLow%TheGameKitchen/Blasphemous/Savegames/76561198319093960/savegame_0.save", spec),
+        )
+        assertEquals(
+            "DLC/save.dat",
+            SteamCloudSaves.localPath("%WinAppDataLocalLow%TheGameKitchen/Blasphemous/Savegames/76561198319093960/DLC/save.dat", spec),
+        )
+        assertNull(SteamCloudSaves.localPath("%WinAppDataLocalLow%TheGameKitchen/Blasphemous/Savegames/76561198319093960", spec))
+    }
+
+    @Test fun cloudAccountFolderMapsTheSteamIdFolderToThePortsFixedProfile() {
+        // Silksong saves on PC under <SteamID>/user1.dat, while the Android build without Steam uses default/user1.dat.
+        val spec = SaveSpec(
+            cloud = "%WinAppDataLocalLow%Team Cherry/Hollow Knight Silksong/",
+            target = "PortHub/Hollow Knight Silksong/Saves",
+            cloudAccountFolder = "default",
+        )
+        assertEquals(
+            "default/user1.dat",
+            SteamCloudSaves.localPath("%WinAppDataLocalLow%Team Cherry/Hollow Knight Silksong/358828232/user1.dat", spec),
+        )
+        assertEquals(
+            "default/Restore_Points1/NODELrestoreData1.dat",
+            SteamCloudSaves.localPath("%WinAppDataLocalLow%Team Cherry/Hollow Knight Silksong/358828232/Restore_Points1/NODELrestoreData1.dat", spec),
+        )
+        assertEquals(
+            "default/shared.dat",
+            SteamCloudSaves.localPath("%WinAppDataLocalLow%Team Cherry/Hollow Knight Silksong/shared.dat", spec),
+        )
+        assertNull(SteamCloudSaves.localPath("%WinAppDataLocalLow%Team Cherry/Other/user1.dat", spec))
+    }
+
+    @Test fun cloudAliasesMatchTheOtherPlatformRoot() {
+        val spec = SaveSpec(
+            cloud = "%LinuxXdgDataHome%IntoTheBreach/",
+            target = "PortHub/Into the Breach/Saves/IntoTheBreach",
+            cloudAliases = listOf("%WinMyDocuments%My Games/Into the Breach/"),
+        )
+        assertEquals(
+            "profile_Alpha/profile.lua",
+            SteamCloudSaves.localPath("%LinuxXdgDataHome%IntoTheBreach/profile_Alpha/profile.lua", spec),
+        )
+        assertEquals(
+            "profile_Alpha/profile.lua",
+            SteamCloudSaves.localPath("%WinMyDocuments%My Games/Into the Breach/profile_Alpha/profile.lua", spec),
+        )
+        assertNull(SteamCloudSaves.localPath("%WinAppDataLocal%IntoTheBreach/profile.lua", spec))
+    }
+
     @Test fun anEmptyPrefixTakesFilesWrittenThroughTheCloudApi() {
         // Games that save with SteamRemoteStorage (Bomb Rush Cyberfunk) have bare cloud file names, no root token.
         val spec = SaveSpec(cloud = "", target = "PortHub/Bomb Rush Cyberfunk/Saves/SaveData")

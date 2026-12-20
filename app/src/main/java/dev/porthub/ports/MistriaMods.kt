@@ -40,7 +40,8 @@ class MistriaMods(private val context: Context, private val game: File, private 
         val reported = mutableMapOf<String, String?>()
         val temp = context.cacheDir.path
         val r = ProcessRunner.run(
-            listOf(tool.path, "apply", game.path, mods.path), mapOf("HOME" to temp, "TMPDIR" to temp), idleLimitMs = 180_000, pollMs = 5_000,
+            LowHeat.prefix() + listOf(tool.path, "apply", game.path, mods.path),
+            mapOf("HOME" to temp, "TMPDIR" to temp), idleLimitMs = 180_000, pollMs = 5_000,
         ) { line ->
             val parts = line.split('\t')
             if (parts[0] == "phase" && parts.size == 3) onPhase(listOf(parts[1], parts[2]).filter { it.isNotBlank() }.joinToString(": "))

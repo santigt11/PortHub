@@ -35,9 +35,12 @@ class DriverRegistry(private val context: Context, private val device: DevicePro
         scope.launch(Dispatchers.IO) { lock.withLock { retest() } }
     }
 
-    /** AdrenoTools works on 64-bit Qualcomm devices with Android 9 or newer. */
+    /**
+     * Cualquier dispositivo ARM64 con Android 9 o posterior puede intentar cargar otro driver Vulkan mediante
+     * AdrenoTools; no se limita por marca de GPU. Cada paquete se prueba de verdad con libgpuprobe antes de aceptarlo.
+     */
     fun supported(profile: DeviceProfile = device.profile.value): Boolean =
-        profile.sdk >= 28 && "arm64-v8a" in profile.abis && profile.gpu?.contains("adreno", ignoreCase = true) == true
+        profile.sdk >= 28 && "arm64-v8a" in profile.abis
 
     private fun read(): List<InstalledDriver> = root.listFiles().orEmpty().mapNotNull { d ->
         runCatching { PortJson.decodeFromString(InstalledDriver.serializer(), File(d, RECORD).readText()) }.getOrNull()
@@ -70,7 +73,7 @@ class DriverRegistry(private val context: Context, private val device: DevicePro
     /** Adds the package at [uri], or says in an exception why not. */
     suspend fun add(uri: Uri): InstalledDriver = lock.withLock {
         withContext(Dispatchers.IO) {
-            check(supported()) { "Other graphics drivers only work on 64-bit Qualcomm devices (Adreno)." }
+            check(supported()) { "Other graphics drivers only work on 64-bit ARM devices with Android 9 or newer." }
             val zip = File(context.cacheDir, "driver.zip")
             val part = File(root, PART).apply { deleteRecursively(); mkdirs() }
             try {

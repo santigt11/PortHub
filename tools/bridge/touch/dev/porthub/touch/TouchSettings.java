@@ -14,10 +14,12 @@ public final class TouchSettings {
     public int active;
     public final List<TouchProfile> profiles = new ArrayList<>();
 
-    /** The recommended layout, with nothing changed. */
+    /** The recommended layout (Xbox-style gamepad), with nothing changed. */
     public static TouchSettings standard() {
         TouchSettings s = new TouchSettings();
-        s.profiles.add(TouchProfile.presets().get(0));
+        TouchProfile pad = null;
+        for (TouchProfile p : TouchProfile.presets()) if ("Standard gamepad".equals(p.name)) pad = p;
+        s.profiles.add(pad != null ? pad : TouchProfile.presets().get(0));
         return s;
     }
 

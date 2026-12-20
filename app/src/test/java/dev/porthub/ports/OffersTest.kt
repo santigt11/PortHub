@@ -144,10 +144,34 @@ class OffersTest {
             if (r.data.mode == "unity") assertNotNull("${r.id}: unity mode without a unity block", r.unity)
             if (r.data.mode == "shared" || r.data.mode == "stage") assertFalse("${r.id}: no data.target", r.data.target.isNullOrBlank())
             r.unavailable?.let { assertTrue("${r.id}: blank unavailable reason", it.isNotBlank()) }
-            if (r.unavailable == null && r.unity == null && r.macos == null) assertTrue("${r.id}: no APK source", r.apk.repo != null || r.apk.directUrl != null)  // Unity and macOS games are built on the device
+            if (r.unavailable == null && !r.ownApp) assertTrue("${r.id}: no APK source", r.apk.repo != null || r.apk.directUrl != null)  // PortHub-built runners don't need one
             // The app compiles these as Kotlin (Java) regexes; a pattern that only works in Python would crash setup.
             for (p in listOf(r.apk.assetPattern) + r.apk.extraAssets) {
                 runCatching { Regex(p) }.onFailure { throw AssertionError("${r.id}: pattern $p doesn't compile: ${it.message}") }
+            }
+            val builders = listOf(r.unity != null, r.macos != null, r.keepDriving != null, r.itb != null, r.embed != null).count { it }
+            assertTrue("${r.id}: more than one app builder", builders <= 1)
+            r.unity?.validate()
+            r.unity?.let { u ->
+                assertEquals("${r.id}: unity.packageName", r.apk.packageName, u.packageName)
+                u.mono64?.let { m ->
+                    assertTrue("${r.id}: missing unity/${m.assets}/${m.config}", File("src/main/assets/unity/${m.assets}/${m.config}").isFile)
+                }
+            }
+            r.macos?.let {
+                assertNotNull("${r.id}: macOS package", r.apk.packageName)
+                assertNotNull("${r.id}: macOS root", r.data.target)
+            }
+            r.keepDriving?.let {
+                assertNotNull("${r.id}: Keep Driving package", r.apk.packageName)
+                assertNotNull("${r.id}: Keep Driving root", r.data.target)
+                assertNotNull("${r.id}: Keep Driving saves", r.saves?.target)
+            }
+            r.itb?.let {
+                assertNotNull("${r.id}: ITB package", r.apk.packageName)
+                assertNotNull("${r.id}: ITB root", r.data.target)
+                assertNotNull("${r.id}: ITB saves", r.saves?.target)
+                assertNotNull("${r.id}: ITB fmod", it.fmod)
             }
         }
     }

@@ -69,6 +69,10 @@ class TouchEngineTest {
         assertEquals("a finger can't slide onto a control", 0, engine.buttons())
     }
 
+    @Test fun theDefaultLayoutIsTheXboxStyleGamepad() {
+        assertEquals("Standard gamepad", TouchSettings.standard().profile().name)
+    }
+
     @Test fun presetsFitEveryScreen() {
         for (p in TouchProfile.presets()) {
             assertEquals(p.name, 1, p.controls.count { it.kind == TouchControl.MENU })

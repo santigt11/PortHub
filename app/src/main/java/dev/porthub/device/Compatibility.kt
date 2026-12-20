@@ -124,7 +124,7 @@ object CompatibilityResolver {
             graphics("Vulkan", port.vulkan, device.vulkan, certain, source)
         }
         // Games PortHub builds itself: what its own tools and the game's engine need.
-        val built = recipe.unity != null || recipe.macos != null
+        val built = recipe.ownApp
         if (built) {
             known = true
             if ("arm64-v8a" !in device.abis) blocks += "PortHub builds this game with tools for 64-bit ARM devices. This one is ${cpuName(device.abis.firstOrNull().orEmpty())}."
@@ -132,6 +132,14 @@ object CompatibilityResolver {
                 if (abi !in device.abis) blocks += "The game's engine is ${cpuName(abi)} code, which this device can't run."
             }
             if (!recipe.unity?.gles3.isNullOrEmpty()) graphics("OpenGL ES", "3.0", device.gles, certain = true, source = "")
+            if (recipe.keepDriving != null) {
+                if (device.sdk < 31) blocks += "Keep Driving's Box64 runner needs Android 12 or later. This device has Android ${androidName(device.sdk)}."
+                graphics("Vulkan", "1.1", device.vulkan, certain = true, source = "")
+            }
+            if (recipe.itb != null) {
+                if (device.sdk < 31) blocks += "Into the Breach's Box64 runner needs Android 12 or later. This device has Android ${androidName(device.sdk)}."
+                graphics("OpenGL ES", "2.0", device.gles, certain = true, source = "")
+            }
         }
         rules.needs.filter { it.recipe == recipe.id }.forEach { n ->
             val source = if (n.tested) "" else " (says the port's page)"

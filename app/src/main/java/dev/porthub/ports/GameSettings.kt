@@ -12,8 +12,9 @@ import kotlinx.serialization.Serializable
 data class SettingsSpec(val version: Int = 1, val options: List<OptionSpec> = emptyList()) {
     /** The options this PortHub understands and [recipe] can be started with. */
     fun usable(recipe: Recipe): List<OptionSpec> = if (version != VERSION) emptyList() else options.filter { o ->
-        // Only the Mono games: the patcher that makes a game listen works on its C# code.
-        o.valid && if (o.runner.isEmpty()) recipe.launch != null else recipe.unity != null && recipe.unity.il2cpp == null
+        // Mono games follow the patched shims; IL2CPP games follow the loader, which currently only obeys its FPS limit.
+        o.valid && if (o.runner.isEmpty()) recipe.launch != null
+            else recipe.unity != null && (recipe.unity.il2cpp == null || o.runner.all { it == "fps" })
     }
 
     companion object {

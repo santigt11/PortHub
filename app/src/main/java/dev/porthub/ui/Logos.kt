@@ -41,7 +41,7 @@ internal fun logoOf(platform: Platform): Logo = when (platform) {
 internal fun runnerLogo(recipe: Recipe): Logo? = when {
     recipe.macos != null -> Logo(R.drawable.logo_apple, runsOn(recipe))
     recipe.unity != null -> Logo(R.drawable.logo_unity, runsOn(recipe))
-    recipe.hadesAudio != null -> null
+    recipe.hadesAudio != null || recipe.keepDriving != null || recipe.itb != null -> null
     else -> Logo(R.drawable.logo_android, runsOn(recipe))
 }
 

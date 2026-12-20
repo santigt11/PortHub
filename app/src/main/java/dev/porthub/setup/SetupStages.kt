@@ -28,7 +28,7 @@ object SetupStages {
         add(SetupStep.PREFLIGHT)
         if (recipe.needsGameFiles) add(SetupStep.ACQUIRE)
         when {
-            recipe.macos != null -> { add(SetupStep.PREPARE); add(SetupStep.BUILD); add(SetupStep.INSTALL) }
+            recipe.macos != null || recipe.keepDriving != null || recipe.itb != null -> { add(SetupStep.PREPARE); add(SetupStep.BUILD); add(SetupStep.INSTALL) }
             recipe.unity != null || recipe.hadesAudio != null -> { add(SetupStep.BUILD); add(SetupStep.INSTALL) }
             // Its build and install are one step in the journal.
             recipe.embed != null -> add(SetupStep.BUILD)
@@ -42,7 +42,7 @@ object SetupStages {
         SetupStep.ACQUIRE -> if (backup) "Import your backup" else "Download game files"
         SetupStep.PREPARE -> "Put files in place"
         SetupStep.BUILD -> if (recipe.embed != null) "Build and install the app" else "Build the app"
-        SetupStep.INSTALL -> if (recipe.unity != null || recipe.macos != null || recipe.hadesAudio != null) "Install the app" else "Install the port"
+        SetupStep.INSTALL -> if (recipe.ownApp || recipe.hadesAudio != null) "Install the app" else "Install the port"
         SetupStep.LAUNCH -> "Finish"
     }
 

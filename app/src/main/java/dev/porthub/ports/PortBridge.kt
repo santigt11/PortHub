@@ -33,6 +33,8 @@ data class PortStatus(
     val driverFailed: Boolean = false,
     /** The GPU name that [driver] gave at the last start. Null: it wasn't in use. */
     val driverUsed: String? = null,
+    /** [driver] was requested but couldn't be loaded, and the game fell back to Android's own; why. Null: no fallback. */
+    val driverError: String? = null,
     /** When the last start began, if it ended in a crash before the game got going. */
     val failedAt: Long? = null,
 )
@@ -80,7 +82,7 @@ class PortBridge(private val context: Context, private val scope: CoroutineScope
         return PortStatus(
             flag(b, "running"), flag(b, "storage"), flag(b, "ran"), b.getStringArray("settings")?.toSet(), b.getBoolean("safe"),
             b.getBoolean("drivers"), b.getBoolean("touch"), b.getString("driver")?.ifEmpty { null }, b.getBoolean("driverFailed"), b.getString("driverUsed")?.ifEmpty { null },
-            b.getLong("failedAt").takeIf { it > 0 },
+            b.getString("driverError")?.ifEmpty { null }, b.getLong("failedAt").takeIf { it > 0 },
         )
     }
 

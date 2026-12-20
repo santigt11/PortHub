@@ -429,8 +429,14 @@ Enter the Gungeon.
   tab, and a quick menu in the game with opacity, editing, layouts, a way to the game's page in PortHub, and Exit. They're drawn in a
   window of the game's own activity, so they need no permission. Input is let go on pause, focus loss and while the menu is open.
   They hide while a controller is connected, unless the player says otherwise.
-- Only the macOS runner's games (Hades II) have them. Unity games need their own way to get the input to the game, so their Controls
-  tab says to use a controller. There is no keyboard and mouse preset, since the runner only has a pad.
+- Every runner PortHub builds now has them: macOS, Unity (except Stacklands, which keeps its own touch mod), Keep Driving,
+  Into the Breach and Hades. The default layout is `Standard gamepad` (Xbox-style: A/B/X/Y, sticks, D-pad, shoulders, triggers,
+  Select/Start and the PortHub button). Unity games receive synthetic gamepad/touch events; the native runners merge the
+  virtual pad into their physical controller state.
+- The soft keyboard opens only when a game's text field asks for it: Unity through its `TouchScreenKeyboard`, and Into the
+  Breach through `SDL_SetTextInputRect` (called by `TextInput::Start`; `SDL_StartTextInput` at boot only enables text input).
+  A hidden 1x1 transparent `EditText` in the game's own window feeds backspace/Enter and committed text; it is never shown
+  for gameplay, menus or the touch overlay. There is no keyboard and mouse preset.
 - The quick menu has no cloud sync: Hades II has no synced saves, and sync needs the game closed.
 - On a short sideways screen the editor's options sit beside the layout instead of under it, so the whole layout stays in view.
 - Grid art is never cropped: covers are 2:3, and art of another shape is shown whole over a blurred copy of itself. Art that
@@ -464,13 +470,15 @@ Enter the Gungeon.
 **Not verified**
 - Touch controls on a game set up by PortHub itself, saving from PortHub's editor, importing and exporting layout files, switching
   between touch and a controller while playing, and a phone.
+- The new runner touch/keyboard hooks (Unity, Keep Driving, Into the Breach, Hades) on a device: host tests and builds are green
+  (319 tests, 0 failures, 4 skipped).
 - Driver and safe mode through PortHub's own screens on a device, gameplay with Turnip, the Thor, the retest after a system update, and
   safe mode in the Unity games (they need Set up again first).
 - That the three Controls options change the running games; the mods list with real mods; clearing the cache; GOG, Epic and
   console art.
 
 **Left**
-- Touch controls for the Unity games.
+- Device validation of touch controls and the soft keyboard in each port.
 
 ## Phase 8: recipe migration (in progress)
 

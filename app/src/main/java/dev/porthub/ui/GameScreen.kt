@@ -437,9 +437,9 @@ fun GameScreen(gameKey: String, actions: Actions, onBack: () -> Unit, onOpen: (S
             }
 
             // A Unity game's bundles, copied to shared storage by its build (hundreds of MB to gigabytes).
-            val bundles = if (recipes.any { it.unity != null }) s.unityBuilder.streamingDir(actions.folderName(game)) else null
+            val bundleDirs = if (recipes.any { it.unity != null }) s.unityBuilder.bundleDirs(actions.folderName(game)) else emptyList()
             val hasDownload = s.files.dir(game).exists()
-            val hasBundles = bundles?.exists() == true
+            val hasBundles = bundleDirs.any { it.exists() }
             if ((hasDownload || hasBundles) && settingUp == null) {
                 // A download or build still using the files: deleting under it would break both.
                 val busy = jobs[actions.downloadKey(game)]?.running == true ||
@@ -538,7 +538,7 @@ fun GameScreen(gameKey: String, actions: Actions, onBack: () -> Unit, onOpen: (S
                             scope.launch {
                                 withContext(Dispatchers.IO) {
                                     if (hasDownload) s.files.delete(game)
-                                    if (dropBundles) bundles?.deleteRecursively()
+                                    if (dropBundles) bundleDirs.forEach { it.deleteRecursively() }
                                 }
                                 deleting = false
                                 alsoBundles = false
@@ -968,13 +968,15 @@ private fun RecipeCard(
                 button = "Set up",
                 enabled = setUpEnabled && s.installer.canInstall(),
                 onClick = { actions.setUp(game, recipe) },
-            ) else if (recipe.unity != null || recipe.macos != null) Step(
-                // Unity and macOS games: PortHub builds the game's own app here.
+            ) else if (recipe.ownApp) Step(
+                // Unity, macOS and Keep Driving games: PortHub builds the game's own app here.
                 done = installed,
                 title = "2. Build the game for Android",
                 detail = when {
                     installed -> "Installed: $pkg"
                     recipe.macos != null -> "Runs the game's Mac version with PortHub's macOS runner"
+                    recipe.keepDriving != null -> "Runs the Windows version with PortHub's Box64 + DXVK runner"
+                    recipe.itb != null -> "Runs the Linux version with PortHub's Box64 + SDL/gl4es/FMOD runner"
                     else -> "With Unity's Android player, downloaded once from Unity"
                 },
                 job = apkJob,
@@ -982,7 +984,14 @@ private fun RecipeCard(
                 onCancel = { actions.cancel(game, recipe) },
                 button = if (installed) "Build again" else "Build",
                 enabled = downloaded && s.installer.canInstall() && s.placer.hasAllFilesAccess(),
-                onClick = { if (recipe.macos != null) actions.buildMac(game, recipe) else actions.buildUnity(game, recipe) },
+                onClick = {
+                    when {
+                        recipe.macos != null -> actions.buildMac(game, recipe)
+                        recipe.keepDriving != null -> actions.buildKeepDriving(game, recipe)
+                        recipe.itb != null -> actions.buildItb(game, recipe)
+                        else -> actions.buildUnity(game, recipe)
+                    }
+                },
             ) else Step(
                 done = installed,
                 title = if (recipe.needsGameFiles && !noFiles) "2. Install the port" else "Install the port",
@@ -992,7 +1001,7 @@ private fun RecipeCard(
                 enabled = !gone && s.installer.canInstall(),
                 onClick = { actions.installApk(recipe) },
             )
-            if (recipe.hadesAudio == null && recipe.unity == null && recipe.macos == null && recipe.needsGameFiles && recipe.data.mode != "source" && !(game.isPlaceholder && input?.noPick == true)) Step(
+            if (recipe.hadesAudio == null && !recipe.ownApp && recipe.needsGameFiles && recipe.data.mode != "source" && !(game.isPlaceholder && input?.noPick == true)) Step(
                 done = placed,
                 title = "3. Put the game files in place",
                 detail = "To ${s.placer.destinationLabel(recipe.data)}",

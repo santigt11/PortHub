@@ -87,13 +87,17 @@ class HadesSaves(private val ctx: Context, private val bridge: PortBridge, priva
         val authority = HadesSetup.PACKAGE + ".saves"
         if (android.os.Build.VERSION.SDK_INT < 31 || !bridge.trusted(HadesSetup.PACKAGE, authority, certificate)) return@withContext null
         val copy = File(ctx.cacheDir, "hades.log")
-        runCatching {
-            ParcelFileDescriptor.open(copy, ParcelFileDescriptor.MODE_WRITE_ONLY or ParcelFileDescriptor.MODE_CREATE or ParcelFileDescriptor.MODE_TRUNCATE).use { fd ->
+        try {
+            val answer = ParcelFileDescriptor.open(copy, ParcelFileDescriptor.MODE_WRITE_ONLY or ParcelFileDescriptor.MODE_CREATE or ParcelFileDescriptor.MODE_TRUNCATE).use { fd ->
                 val extras = Bundle().apply { putParcelable("out:log", fd) }
                 ctx.contentResolver.call(Uri.parse("content://$authority"), "log", null, extras)
             }
+            answer?.getString("error")?.let { throw IOException(it) }
             copy.takeIf { it.length() > 0 }
-        }.getOrNull()
+        } catch (e: Exception) {
+            copy.delete()
+            null
+        }
     }
 
     suspend fun export() = withContext(Dispatchers.IO) { transfer("export", emptyMap()) }

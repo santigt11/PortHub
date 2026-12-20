@@ -33,7 +33,17 @@ class DeviceProfiles(private val context: Context, scope: CoroutineScope) {
 
     init {
         // After a system update the old answers may be wrong: ask again, without bothering anyone.
-        if (!_profile.value.probed) scope.launch { rescan() }
+        if (!_profile.value.probed) scope.launch { ensureProbed() }
+    }
+
+    /** Probes this device once, waiting for any probe already underway and retrying an incomplete BC7 result. */
+    suspend fun ensureProbed(requireBc7: Boolean = false): DeviceProfile {
+        val current = _profile.value
+        if (!needsProbe(current, Build.FINGERPRINT, requireBc7)) return current
+        return lock.withLock {
+            val latest = _profile.value
+            if (!needsProbe(latest, Build.FINGERPRINT, requireBc7)) latest else probeLocked()
+        }
     }
 
     private fun saved(): DeviceProfile? = runCatching { PortJson.decodeFromString(DeviceProfile.serializer(), file.readText()) }
@@ -63,32 +73,32 @@ class DeviceProfiles(private val context: Context, scope: CoroutineScope) {
         .firstOrNull { it.name == PackageManager.FEATURE_VULKAN_HARDWARE_VERSION }
         ?.version?.takeIf { it > 0 }?.let { "${it shr 22}.${(it shr 12) and 0x3FF}" }
 
-    suspend fun rescan(): DeviceProfile = lock.withLock {
-        withContext(Dispatchers.IO) {
-            val vk = probe("vulkan")
-            val gl = probe("gles")
-            val basics = basics()
-            val found = vk["vulkan"]?.firstOrNull()
-            val profile = basics.copy(
-                // A driver the maker declares but the probe can't find isn't proof that games can't either.
-                vulkan = when (found) {
-                    null -> basics.vulkan
-                    DeviceProfile.NONE -> basics.vulkan ?: DeviceProfile.NONE
-                    else -> found.split('.').take(2).joinToString(".")
-                },
-                gpu = vk["vulkan.gpu"]?.firstOrNull() ?: gl["gles.gpu"]?.firstOrNull(),
-                vulkanDriver = listOfNotNull(
-                    vk["vulkan.driverName"]?.firstOrNull(), vk["vulkan.driverInfo"]?.firstOrNull()?.trim(),
-                ).joinToString(", ").ifEmpty { gl["gles"]?.firstOrNull() },
-                vulkanExtensions = vk["vulkan.extension"].orEmpty().sorted(),
-                bc7 = vk["vulkan.bc7"]?.firstOrNull()?.let { it == "1" },
-                probed = true,
-            )
-            runCatching { file.writeText(PortJson.encodeToString(DeviceProfile.serializer(), profile)) }
-            Log.i(TAG, "${profile.model}: ${profile.gpu}, Vulkan ${profile.vulkan}, OpenGL ES ${profile.gles}, ${profile.vulkanExtensions.size} extensions")
-            _profile.value = profile
-            profile
-        }
+    suspend fun rescan(): DeviceProfile = lock.withLock { probeLocked() }
+
+    private suspend fun probeLocked(): DeviceProfile = withContext(Dispatchers.IO) {
+        val vk = probe("vulkan")
+        val gl = probe("gles")
+        val basics = basics()
+        val found = vk["vulkan"]?.firstOrNull()
+        val profile = basics.copy(
+            // A driver the maker declares but the probe can't find isn't proof that games can't either.
+            vulkan = when (found) {
+                null -> basics.vulkan
+                DeviceProfile.NONE -> basics.vulkan ?: DeviceProfile.NONE
+                else -> found.split('.').take(2).joinToString(".")
+            },
+            gpu = vk["vulkan.gpu"]?.firstOrNull() ?: gl["gles.gpu"]?.firstOrNull(),
+            vulkanDriver = listOfNotNull(
+                vk["vulkan.driverName"]?.firstOrNull(), vk["vulkan.driverInfo"]?.firstOrNull()?.trim(),
+            ).joinToString(", ").ifEmpty { gl["gles"]?.firstOrNull() },
+            vulkanExtensions = vk["vulkan.extension"].orEmpty().sorted(),
+            bc7 = vk["vulkan.bc7"]?.firstOrNull()?.let { it == "1" },
+            probed = true,
+        )
+        runCatching { file.writeText(PortJson.encodeToString(DeviceProfile.serializer(), profile)) }
+        Log.i(TAG, "${profile.model}: ${profile.gpu}, Vulkan ${profile.vulkan}, OpenGL ES ${profile.gles}, ${profile.vulkanExtensions.size} extensions")
+        _profile.value = profile
+        profile
     }
 
     /** Runs libgpuprobe.so (tools/gpu-probe) as its own process: a driver that crashes or hangs takes only that down. */
@@ -154,6 +164,10 @@ class DeviceProfiles(private val context: Context, scope: CoroutineScope) {
 
     internal companion object {
         private const val TAG = "DeviceProfiles"
+
+        /** Whether the saved profile is missing, from another firmware, or lacks BC7 when a Hades setup needs it. */
+        internal fun needsProbe(profile: DeviceProfile, firmware: String, requireBc7: Boolean = false): Boolean =
+            !profile.probed || profile.firmware != firmware || (requireBc7 && profile.bc7 == null)
 
         /** What every core in /proc/cpuinfo can do. */
         fun cpuFeatures(cpuinfo: String): List<String> = cpuinfo.lines().filter { it.startsWith("Features") }

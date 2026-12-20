@@ -27,7 +27,7 @@ class RecipeStartTest {
             r.companions.forEach { id ->
                 val c = recipe(id)
                 assertNull("${r.id} needs $id, which can't be installed", c.unavailable)
-                assertTrue("${r.id} needs $id, which PortHub builds per game", c.unity == null && c.macos == null && c.embed == null)
+                assertTrue("${r.id} needs $id, which PortHub builds per game", !c.ownApp && c.embed == null)
                 assertTrue("$id needs companions too", c.companions.isEmpty())
             }
         }

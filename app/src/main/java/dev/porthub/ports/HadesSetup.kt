@@ -44,6 +44,10 @@ object HadesSetup {
         cache(ctx).deleteRecursively()
     }
     private const val VULKAN_1_1 = 0x00401000
+    /** AdrenoTools hook libraries PortHub ships; added to the runner APK so it can load a driver the player chose. */
+    internal val DRIVER_HOOKS = listOf("libhook_impl.so", "libmain_hook.so")
+    /** `porthub.properties` that turns on the bridge's driver/touch support and names the PortHub that built the app. */
+    internal fun driverProperties(hostProperties: String) = "drivers=on\ntouch=on\n" + hostProperties
     internal fun incompatibility(sdk: Int, arm64: Boolean, vulkan11: Boolean, pages: Long): String? = when {
         sdk < 31 -> "Hades needs Android 12 or later to restore its Vulkan surface after leaving the game."
         !arm64 -> "Hades needs a 64-bit ARM Android device."
@@ -70,6 +74,13 @@ object HadesSetup {
         )
     }
 
+    /** Like [fitted], but refuses to guess BC7 support before downloading Hades' packages. */
+    fun fittedChecked(recipe: Recipe, bc7: Boolean?): Recipe {
+        if (recipe.hadesAudio == null) return recipe
+        checkNotNull(bc7) { "The device's BC7 texture support isn't known yet" }
+        return fitted(recipe, bc7)
+    }
+
     private val binaries = setOf("Hades.exe", "EngineWin64sv.dll", "bink2w64.dll")
 
     fun sourceUri(ctx: Context, root: File): Uri {
@@ -89,7 +100,7 @@ object HadesSetup {
 
     internal fun inventory(files: List<Pair<File, String>>, output: DataOutputStream, progress: (Long) -> Unit) {
         val digest = MessageDigest.getInstance("SHA-256")
-        val buf = ByteArray(256 * 1024)
+        val buf = ByteArray(COPY_BUFFER_SIZE)
         var done = 0L
         output.writeInt(files.size)
         output.writeLong(files.sumOf { it.first.length() })
@@ -120,7 +131,13 @@ object HadesSetup {
             "Hades needs room for a private copy of the Steam download"
         }
         val base = builder.baseApk(recipe)
-        ctx.assets.open("hades/runner.apk").use { input -> base.outputStream().use { input.copyTo(it) } }
+        ctx.assets.open("hades/runner.apk").use { input -> copyInputStreamToFile(input, base) }
+        val hooks = DRIVER_HOOKS.associate { name ->
+            val file = File(ctx.applicationInfo.nativeLibraryDir, name)
+            check(file.isFile) { "This PortHub build doesn't include $name (needed to load graphics drivers)" }
+            "lib/arm64-v8a/$name" to file
+        }
+        val properties = driverProperties(builder.hostPropertiesText()).toByteArray(Charsets.UTF_8)
         val index = File.createTempFile("hades", ".bin", ctx.cacheDir)
         val host = File.createTempFile("host", ".txt", ctx.cacheDir)
         try {
@@ -139,7 +156,7 @@ object HadesSetup {
             val cached = File(cache(ctx), key)
             if (cached.isFile) {
                 progress(null, "Using verified file list")
-                cached.copyTo(index, overwrite = true)
+                copyFileFast(cached, index)
             } else {
                 var lastUpdate = 0L
                 DataOutputStream(index.outputStream().buffered()).use { out ->
@@ -156,7 +173,7 @@ object HadesSetup {
                 if (cache(ctx).mkdirs() || cache(ctx).isDirectory) {
                     val temp = File(cache(ctx), "pending")
                     try {
-                        index.copyTo(temp, overwrite = true)
+                        copyFileFast(index, temp)
                         temp.renameTo(cached)
                     } catch (_: java.io.IOException) {
                         // Cache writes are optional.
@@ -166,9 +183,15 @@ object HadesSetup {
             if (!audioTask.isCompleted) progress(null, "Preparing Android audio")
             val audio = audioTask.await()
             progress(null, "Building the Android app")
-            builder.build(recipe, audio.map { it to it.name } + listOf(index to "files.bin", host to "authority")) { _, message ->
-                if (message.startsWith("Signing")) progress(null, "Signing the Android app")
-            }
+            builder.build(
+                recipe,
+                audio.map { it to it.name } + listOf(index to "files.bin", host to "authority"),
+                progress = { _, message ->
+                    if (message.startsWith("Signing")) progress(null, "Signing the Android app")
+                },
+                extraAssets = mapOf("assets/porthub.properties" to properties),
+                extraFiles = hooks,
+            )
         } finally {
             index.delete()
             host.delete()

@@ -21,8 +21,15 @@ import kotlinx.coroutines.withContext
  * same APK with no game in it, signed with the same key and with the same versionCode, so it installs over the
  * big one as an update and the port keeps its data (the imported game and saves).
  */
-class EmbedBuilder(private val context: Context, private val signer: UnityBuilder) {
+class EmbedBuilder(
+    private val context: Context,
+    private val signer: UnityBuilder,
+    /** Which PortHub the game's app answers ([PortBridge.hostProperties]). */
+    private val hostProperties: () -> String = { "" },
+) {
     private val work get() = File(context.cacheDir, "embed").apply { mkdirs() }
+
+    internal fun hostPropertiesText(): String = hostProperties()
 
     /** Where the port's release APK is kept, for the slim rebuild later (a few tens of MB). */
     fun baseApk(recipe: Recipe): File = File(File(context.filesDir, "embed").apply { mkdirs() }, "${recipe.id}-base.apk")
@@ -38,7 +45,13 @@ class EmbedBuilder(private val context: Context, private val signer: UnityBuilde
      * assets/<assetsDir>/, signs it and returns it. Empty [files]: the slim APK. Game files are stored uncompressed
      * (they hardly compress, and copying is faster than deflating a gigabyte on the phone).
      */
-    suspend fun build(recipe: Recipe, files: List<Pair<File, String>>, progress: (Float?, String) -> Unit): File =
+    suspend fun build(
+        recipe: Recipe,
+        files: List<Pair<File, String>>,
+        progress: (Float?, String) -> Unit,
+        extraAssets: Map<String, ByteArray> = emptyMap(),
+        extraFiles: Map<String, File> = emptyMap(),
+    ): File =
         withContext(Dispatchers.IO) {
             val spec = requireNotNull(recipe.embed) { "${recipe.name} doesn't import an embedded game" }
             val base = baseApk(recipe)
@@ -54,7 +67,8 @@ class EmbedBuilder(private val context: Context, private val signer: UnityBuilde
                         while (true) {
                             val e = src.nextEntry ?: break
                             // The old signature goes (PortHub signs again); so does anything already under the game folder.
-                            if (e.isDirectory || e.name.startsWith("META-INF/") || e.name.startsWith("assets/${spec.assetsDir}/")) continue
+                            if (e.isDirectory || e.name.startsWith("META-INF/") || e.name.startsWith("assets/${spec.assetsDir}/") ||
+                                e.name in extraAssets || e.name in extraFiles) continue
                             val bytes = src.readBytes()
                             val out = ZipEntry(e.name)
                             if (e.method == ZipEntry.STORED) {
@@ -64,16 +78,31 @@ class EmbedBuilder(private val context: Context, private val signer: UnityBuilde
                             zip.putNextEntry(out); zip.write(bytes); zip.closeEntry()
                         }
                     }
+                    // Runner-provided files added at setup time (porthub.properties, AdrenoTools hooks).
+                    for ((name, bytes) in extraAssets) {
+                        val out = ZipEntry(name)
+                        zip.putNextEntry(out); zip.write(bytes); zip.closeEntry()
+                    }
+                    for ((name, f) in extraFiles) {
+                        val out = ZipEntry(name)
+                        signer.storedEntry(out, f.length(), crc(f), counter.count, name)
+                        zip.putNextEntry(out)
+                        f.inputStream().use { it.copyTo(zip, bufferSizeFor(f.length())) }
+                        zip.closeEntry()
+                    }
+                    val gate = ProgressGate()
                     for ((f, rel) in files) {
                         coroutineContext.ensureActive()
                         val name = "assets/${spec.assetsDir}/$rel"
                         val e = ZipEntry(name)
                         signer.storedEntry(e, f.length(), crc(f), counter.count, name)
                         zip.putNextEntry(e)
-                        f.inputStream().use { it.copyTo(zip, 1 shl 16) }
+                        f.inputStream().use { it.copyTo(zip, bufferSizeFor(f.length())) }
                         zip.closeEntry()
                         done += f.length()
-                        progress(done.toFloat() / total, "Adding ${recipe.game ?: recipe.name} to its app: $rel")
+                        if (gate.ready(done >= total)) {
+                            progress(done.toFloat() / total, "Adding ${recipe.game ?: recipe.name} to its app: $rel")
+                        }
                     }
                 }
                 progress(null, "Signing ${recipe.game ?: recipe.name}'s app")
@@ -86,7 +115,7 @@ class EmbedBuilder(private val context: Context, private val signer: UnityBuilde
 
     private fun crc(f: File): Long {
         val c = CRC32()
-        val buf = ByteArray(1 shl 16)
+        val buf = ByteArray(bufferSizeFor(f.length()))
         f.inputStream().use { i -> while (true) { val n = i.read(buf); if (n < 0) break; c.update(buf, 0, n) } }
         return c.value
     }

@@ -142,7 +142,7 @@ internal fun catalogOf(recipe: Recipe, ports: List<CatalogPort>): CatalogPort? {
 }
 
 /** Runs on one of PortHub's own runners, so PortHub made the port. */
-private fun ownPort(recipe: Recipe) = recipe.unity != null || recipe.macos != null || recipe.hadesAudio != null
+private fun ownPort(recipe: Recipe) = recipe.ownApp || recipe.hadesAudio != null
 
 /** Who made the port: the catalog's developers, else the owner of its repository. */
 internal fun developerOf(recipe: Recipe, entry: CatalogPort?): String? = when {

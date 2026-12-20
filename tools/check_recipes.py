@@ -9,7 +9,7 @@ resolving the release the same way the app does (ApkInstaller.fetchRelease / pic
 
 and then requires an asset matching assetPattern (case-insensitive search), plus each extraAssets pattern.
 Recipes marked "unavailable" or using a directUrl are skipped, and so are games PortHub builds on the device
-("unity" or "macos"), which have no release to look up.
+("unity", "macos", "keepDriving" or "itb"), which have no release to look up.
 
 Usage: python3 tools/check_recipes.py [--report report.md]
 Set GITHUB_TOKEN to avoid the 60-requests-an-hour anonymous limit. Exits 1 if any recipe fails.
@@ -130,7 +130,7 @@ def main():
         if apk.get("directUrl"):
             skipped.append((label, "direct download URL"))
             continue
-        if not apk.get("repo") and (r.get("unity") or r.get("macos")):
+        if not apk.get("repo") and any(r.get(key) is not None for key in ("unity", "macos", "keepDriving", "itb")):
             skipped.append((label, "built on the device"))
             continue
         try:

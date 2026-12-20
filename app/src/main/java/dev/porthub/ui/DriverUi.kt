@@ -97,8 +97,9 @@ internal fun LibraryContent(
 ) {
     Text("Graphics drivers", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
     Text(
-        if (supported) "The default for games that can use another driver: ${games.joinToString()}. Everything else keeps Android's own."
-        else "Other drivers only work on 64-bit Qualcomm devices (Adreno), so games here use Android's own.",
+        if (!supported) "Other drivers only work on 64-bit ARM devices with Android 9 or newer, so games here use Android's own."
+        else if (games.isEmpty()) "Other drivers aren't enabled for any game yet, so everything uses Android's own driver."
+        else "The default for games that can use another driver: ${games.joinToString()}. Everything else keeps Android's own.",
         style = MaterialTheme.typography.bodyMedium, color = PanelColors.subtle,
     )
     DriverRow("Android's own driver", listOf("Default. The one ports are tested with"), global == DriverPolicy.SYSTEM, busy == null) { onGlobal(DriverPolicy.SYSTEM) }
@@ -159,7 +160,8 @@ internal fun DriverSetting(recipe: Recipe, installed: Boolean, status: Result<Po
     val choices = remember(all, tick) { driverChoices(all.filter(s.drivers::usable), s.drivers.find(s.drivers.global)) }
     val own = remember(all, tick) { s.drivers.forGame(recipe) }
     val news = status?.getOrNull()?.let { driverNews(it, remember(all, tick) { s.drivers.chosen(recipe) }) }
-    DriverSettingContent(choices, own, news, status?.getOrNull()?.driverFailed == true && !retry,
+    val failed = status?.getOrNull()?.let { it.driverFailed || it.driverError != null } == true
+    DriverSettingContent(choices, own, news, failed && !retry,
         onPick = { s.drivers.setForGame(recipe, it); onChanged() }, onLibrary = { library = true },
         onRetry = { retry = true; scope.launch { try { s.actions.sendDriver(recipe, again = true) } finally { retry = false; onChanged() } } })
 }
@@ -187,6 +189,7 @@ internal fun driverChoices(installed: List<InstalledDriver>, global: InstalledDr
 internal fun driverNews(status: PortStatus, chosen: InstalledDriver?): String? = when {
     chosen == null || status.driver != chosen.id -> null
     status.driverFailed -> "The game crashed while starting with ${chosen.name}, so it uses Android's own driver now."
+    status.driverError != null -> "Couldn't load ${chosen.name}: ${status.driverError}. The game used Android's own driver."
     status.driverUsed != null -> "The last start used ${status.driverUsed}."
     else -> "Applies on next launch"
 }

@@ -2,6 +2,7 @@ package dev.porthub.backup
 
 import android.content.Context
 import android.net.Uri
+import dev.porthub.ports.LowHeat
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.File
@@ -166,7 +167,7 @@ class SwitchConvert(private val context: Context) {
     /** Runs hactool (see [ProcessRunner]: cancelling kills it, as does [IDLE_LIMIT_MS] without output). */
     private suspend fun run(args: List<String>, onLine: (String) -> Unit): Pair<String, Int> {
         val r = try {
-            ProcessRunner.run(listOf(binary.path, "-k", prodKeys.path) + args, mapOf("HOME" to home.path), IDLE_LIMIT_MS) { line ->
+            ProcessRunner.run(LowHeat.prefix() + listOf(binary.path, "-k", prodKeys.path) + args, mapOf("HOME" to home.path), IDLE_LIMIT_MS) { line ->
                 // hactool prints "Saving ..." per file while writing romfs.
                 if (line.startsWith("Saving")) onLine(line.removePrefix("Saving").trim().substringAfterLast('/'))
             }
