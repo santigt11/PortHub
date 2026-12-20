@@ -62,6 +62,7 @@ with ZipFile(out / "unsigned.apk", "a") as apk:
     apk.write(out / "classes.dex", "classes.dex")
     apk.write(out / "stub-x64", "assets/stub-x64")
     apk.write(src / "Box64-LICENSE.txt", "assets/Box64-LICENSE.txt")
+    apk.write(src / "WIDESCREEN-LICENSES.txt", "assets/WIDESCREEN-LICENSES.txt")
     apk.write(out / "probe.so", "lib/arm64-v8a/libhadesprobe.so")
 execute(tools / "zipalign", "-f", "4", "unsigned.apk", "aligned.apk")
 if args.assets:

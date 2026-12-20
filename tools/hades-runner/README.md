@@ -65,6 +65,14 @@ adb -s "$SERIAL" shell run-as dev.porthub.hadesprobe tail -100 files/probe.log
 
 HADES_DIR must contain x64Vk and Content. Staging transfers one folder at a time via temporary tar archives. For audio, append `--fmod DIR` to the staging command with the two arm64 libraries listed in recipe.json. The script checks both hashes. The standalone probe defaults to silent operation. Uninstalling the app removes **all its local test saves**.
 
+## Display options and movies
+
+The runner adds an FPS button below VSync in the game's Display settings (AUTO, 30, 60, 90, 120 or 144). The choice persists in `porthub_fps.txt` beside the game and the runner limits presentation to that frame rate. Steam ships the 720p packages and movies; the GVulkan engine still looks up some files under `Content/Movies`. Only when that original lookup fails, the runner retries the same file under `Content/Movies/720p`, preserving other installs and mods.
+
+## Widescreen scaling
+
+The runner adapts Hades to the device's aspect ratio automatically: wider than 16:9 uses Hor+ (more view on the sides), taller uses Vert+; 16:9 displays keep the game's native scaling. It applies the Hephaistos engine viewport and camera-center patches to the loaded `EngineWin64sv.dll`, its layout rules to `Content/Game/GUI`, `Animations` and `Obstacles` SJSON files, and the Hades-Any-Aspect-Ratio `UIData.lua` screen-size replacement plus HUD placement snippet. `Profile*.sjson` display sizes are updated to the window resolution. Original files are kept under `.porthub-widescreen/orig` and patched from them on each start, so game reinstalls and updates are safe; if files or engine patterns don't match, the runner logs it and leaves the 16:9 UI untouched. Credits: [Hephaistos](https://github.com/nbusseneau/hephaistos) (MIT, Nicolas Busseneau) and [Hades-Any-Aspect-Ratio](https://github.com/TLin-Y/SteamAnyAspectRatioMods) (MIT, TLin-Y); see `WIDESCREEN-LICENSES.txt`.
+
 ## Graphics drivers
 
 PortHub can give the runner a Vulkan driver the player imported (Settings → Graphics drivers). `vkload.c` loads Vulkan through AdrenoTools: `PORTHUB_DRIVER_DIR`, `PORTHUB_DRIVER_LIB` and `PORTHUB_DRIVER_HOOKS` select the driver; without them, or after a fallback, it opens Android's `libvulkan.so`. `BridgeProvider` and `Starts` keep the per-game choice and safe mode; `DriverStart.java` sets the environment once per app process before the native library tests or starts Vulkan. If the selected driver can't be opened or doesn't start Vulkan 1.1, the runner writes `PORTHUB_DRIVER_STATUS` and falls back to Android's driver; `DriverSetting` reports that error. PortHub's `HadesSetup.build` adds `assets/porthub.properties` (`drivers=on` plus the host certificate) and `libhook_impl.so`/`libmain_hook.so` to the signed runner APK. Existing Hades installs need Set up again (or Reinstall) after PortHub is updated to receive the new runner.

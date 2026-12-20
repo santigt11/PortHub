@@ -16,6 +16,12 @@ static const char name[] = "\\\\.\\DISPLAY1";
 static rect_t screen = {0, 0, 1280, 720};
 static char monitor, dc;
 
+void display_size(int *width, int *height)
+{
+    if (width) *width = screen.right;
+    if (height) *height = screen.bottom;
+}
+
 static int enum_devices(const WCHAR16 *parent, u32 index, display_t *out, u32 flags)
 {
     (void)flags;

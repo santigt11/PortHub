@@ -1,5 +1,6 @@
 #include "shim.h"
 #include "wsi.h"
+#include "widescreen.h"
 #include "fps_menu_blob.h"
 #include <unistd.h>
 #include <limits.h>
@@ -148,28 +149,26 @@ static int replace_text(const char *path, size_t prefix, const char *middle, siz
 static const char *newline_of(const char *text) { return strstr(text, "\r\n") ? "\r\n" : "\n"; }
 
 // Add FPSButton below VSyncButton in ResolutionScreen.sjson, inheriting its
-// toggle style and geometry.
-static void patch_resolution_screen(const char *root)
+// toggle style and geometry. Returns a malloc'd SJSON source.
+char *fps_patch_resolution_sjson(const char *source, size_t length, size_t *out_length)
 {
-    char path[PATH_MAX];
-    snprintf(path, sizeof path, "%s/Content/Game/GUI/ResolutionScreen.sjson", root);
-    size_t length = 0;
-    char *text = read_text(path, &length);
-    if (!text) return;
+    char *text = malloc(length + 1);
+    if (!text) return NULL;
+    memcpy(text, source, length);
+    text[length] = 0;
     char *resolution = strstr(text, "ResolutionButton");
     char *y460 = resolution ? strstr(resolution, "Y = 460") : NULL;
     int move_resolution = y460 && y460 - resolution < 600;
     if (move_resolution) memcpy(y460 + 4, "522", 3);
     if (strstr(text, "FPSButton")) {
-        if (move_resolution) write_text(path, text, length);
-        free(text);
-        return;
+        *out_length = length;
+        return text;
     }
     char *confirm = strstr(text, "ConfirmButton");
     if (!confirm || !strstr(text, "VSyncButton")) {
         fprintf(stderr, "[hades] ResolutionScreen.sjson has unexpected layout\n");
-        free(text);
-        return;
+        *out_length = length;
+        return text;
     }
     char *line = confirm;
     while (line > text && line[-1] != '\n') --line;
@@ -186,9 +185,32 @@ static void patch_resolution_screen(const char *root)
         "      HelpTextId = \"ResolutionScreen_FPS\"%s"
         "    }%s"
         "%s", nl, nl, nl, nl, nl, nl, nl, nl, nl, nl);
-    size_t prefix = (size_t)(line - text);
-    if (replace_text(path, prefix, block, prefix, text, length))
-        fprintf(stderr, "[hades] added FPS button to Display settings\n");
+    size_t prefix = (size_t)(line - text), mid = strlen(block), rest = length - prefix;
+    char *out = malloc(prefix + mid + rest + 1);
+    if (!out) { free(text); return NULL; }
+    memcpy(out, text, prefix);
+    memcpy(out + prefix, block, mid);
+    memcpy(out + prefix + mid, text + prefix, rest);
+    out[prefix + mid + rest] = 0;
+    free(text);
+    *out_length = prefix + mid + rest;
+    fprintf(stderr, "[hades] added FPS button to Display settings\n");
+    return out;
+}
+
+static void patch_resolution_screen(const char *root)
+{
+    char path[PATH_MAX];
+    snprintf(path, sizeof path, "%s/Content/Game/GUI/ResolutionScreen.sjson", root);
+    size_t length = 0;
+    char *text = read_text(path, &length);
+    if (!text) return;
+    size_t out_len = 0;
+    char *out = fps_patch_resolution_sjson(text, length, &out_len);
+    if (out) {
+        if (out_len != length || memcmp(out, text, length)) write_text(path, out, out_len);
+        free(out);
+    }
     free(text);
 }
 
@@ -315,7 +337,12 @@ int hades_probe(int argc, char **argv)
     fprintf(stderr, "[hades] Vulkan loader: %s\n", hades_vk_using_custom() ? "custom driver" : "Android system");
     snprintf(hades_fps_file, sizeof hades_fps_file, "%s/porthub_fps.txt", root);
     read_fps_choice();
-    install_fps_files(root);
+    extern void display_size(int *width, int *height);
+    int display_w = 0, display_h = 0;
+    display_size(&display_w, &display_h);
+    int widescreen = widescreen_prepare(root, display_w, display_h);
+    if (widescreen) patch_help_texts(root);
+    else install_fps_files(root);
     setenv("BOX64_NOBANNER", "1", 1);
     setenv("BOX64_SHOWSEGV", "1", 1);
     setenv("BOX64_DYNAREC_FASTNAN", "0", 1);
@@ -336,6 +363,12 @@ int hades_probe(int argc, char **argv)
     if (status) return 2;
     pe_image_t img = {0};
     if (pe_load("EngineWin64sv.dll", &img) || !img.export_rva) return 3;
+    if (widescreen && !widescreen_patch_engine(img.base, img.size)) {
+        fprintf(stderr, "[hades] widescreen: engine patch failed; restoring 16:9 UI\n");
+        widescreen_restore_files(root);
+        install_fps_files(root);
+        widescreen = 0;
+    }
     install_fps_hook(&img, hades_fps_choice);
     shim_set_image(img.base, img.size, img.tls_rva);
     shim_note_image(img.base, img.size);

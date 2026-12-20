@@ -39,7 +39,7 @@ if(ANDROID AND BOX64)
         ${ADRENOTOOLS}/include ${ADRENOTOOLS} ${ADRENOTOOLS}/lib/linkernsbypass)
     target_compile_options(adrenotools PRIVATE -O2 -fPIC -fvisibility=hidden)
     add_library(probe_core OBJECT probe.c video.c input.c ../macos-runner/src/sdl.c stdio_win.c dispatch.c present.c display.c
-        launch.c crt.c math_win.c platform.c audio.c vkload.c
+        launch.c crt.c math_win.c platform.c audio.c vkload.c widescreen.c
         ${SRC}/embed.c ${SRC}/peload.c ${SRC}/shim_core.c
         ${SRC}/shim_misc.c ${SRC}/shim_extra.c diagnostics.c)
     target_compile_definitions(probe_core PRIVATE HADES_VK_DYNAMIC VK_NO_PROTOTYPES)
