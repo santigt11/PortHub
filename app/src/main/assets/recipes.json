@@ -57,15 +57,10 @@
         ]
       },
       "apk": {
-        "repo": "santigt11/CelesteAndroid",
+        "repo": "BelmanteGu/CelesteAndroid",
         "tag": "latest",
         "assetPattern": "^CelesteAndroid-.*\\.apk$",
         "packageName": "org.celesteandroid.celeste"
-      },
-      "saves": {
-        "cloud": "%GameInstall%Saves/",
-        "target": "Android/media/org.celesteandroid.celeste/Celeste/Saves",
-        "upload": true
       },
       "data": {
         "mode": "stage",
@@ -84,8 +79,53 @@
           "_CommonRedist/**"
         ]
       },
-      "notes": "Uses the FNA build (a Steam beta branch). PortHub builds CelesteAndroid with your game inside on this device; it imports the game the first time it opens. Afterwards, Free up space on this page removes the copy inside the app (about 1 GB). Replaces an existing CelesteAndroid install from its own release (back up its saves first). Saves are stored in Android/media/org.celesteandroid.celeste/Celeste/Saves, so PortHub can sync them with Steam Cloud (Sync now on the game page, both ways). arm64, Android 8+.",
+      "notes": "Uses the FNA build (a Steam beta branch). PortHub builds CelesteAndroid with your game inside on this device; it imports the game the first time it opens. Afterwards, Free up space on this page removes the copy inside the app (about 1 GB). Replaces an existing CelesteAndroid install from its own release (back up its saves first). Saves stay in the app; Steam Cloud saves can be brought in with Import PC saves. arm64, Android 8+.",
       "primary": true
+    },
+    {
+      "id": "celeste-android-fork",
+      "verified": true,
+      "name": "Celeste (CelesteAndroid, santigt11 fork)",
+      "game": "Celeste",
+      "steamAppIds": [
+        504230
+      ],
+      "steam": {
+        "os": "windows",
+        "branches": [
+          "opengl",
+          "fna"
+        ]
+      },
+      "apk": {
+        "repo": "santigt11/CelesteAndroid",
+        "tag": "latest",
+        "assetPattern": "^CelesteAndroid-.*\\.apk$",
+        "packageName": "org.celesteandroid.celeste"
+      },
+      "saves": {
+        "cloud": "%GameInstall%Saves/",
+        "target": "Android/media/org.celesteandroid.celeste/Celeste/Saves"
+      },
+      "data": {
+        "mode": "stage",
+        "target": "PortHub/Celeste",
+        "include": [
+          "**"
+        ],
+        "requiredFiles": [
+          "Celeste.exe",
+          "FNA.dll"
+        ]
+      },
+      "embed": {
+        "assetsDir": "game",
+        "exclude": [
+          "_CommonRedist/**"
+        ]
+      },
+      "notes": "Santigt11's CelesteAndroid fork (1.2.1): custom Vulkan drivers, Fast CPU, FPS limit, background audio pause, controller shortcut and saves in shared storage. Uses the FNA build (a Steam beta branch). PortHub builds the fork's APK with your game inside on this device; it imports the game the first time it opens. Afterwards, Free up space on this page removes the copy inside the app (about 1 GB). Replaces an existing CelesteAndroid install (back up its saves first). Saves are stored in Android/media/org.celesteandroid.celeste/Celeste/Saves, so PortHub can copy your Steam Cloud saves from the PC with Sync now on the game page. arm64, Android 8+.",
+      "primary": false
     },
     {
       "id": "shovel-knight-pc",

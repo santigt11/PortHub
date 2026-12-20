@@ -1,6 +1,7 @@
 package dev.porthub.ports
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.io.File
@@ -30,8 +31,9 @@ class OffersOrderTest {
         val celeste = recipes.filter { 504230 in it.steamAppIds }
         val (primary, alternatives) = Offers.primaryAndAlternatives(celeste)
         assertEquals(listOf("celeste-android"), primary.map { it.id })
-        assertEquals(listOf("rotating-art-celeste"), alternatives.map { it.id })
-        assertEquals(listOf(504233), alternatives.single().steam.depots)
+        assertEquals(listOf("celeste-android-fork", "rotating-art-celeste"), alternatives.map { it.id })
+        assertEquals(listOf(504233), alternatives.last().steam.depots)
+        assertFalse("Celeste fork upload hasn't been tested yet", recipes.single { it.id == "celeste-android-fork" }.saves?.upload == true)
     }
 
     @Test fun anExplicitPrimaryLeadsBeforeAutomaticOnes() {
