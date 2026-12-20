@@ -21,6 +21,7 @@ import `in`.dragonbra.javasteam.steam.handlers.steamuser.SteamUser
 import `in`.dragonbra.javasteam.steam.handlers.steamuser.callback.LoggedOffCallback
 import `in`.dragonbra.javasteam.steam.handlers.steamuser.callback.LoggedOnCallback
 import `in`.dragonbra.javasteam.steam.steamclient.SteamClient
+import `in`.dragonbra.javasteam.steam.steamclient.configuration.SteamConfigurationBuilder
 import `in`.dragonbra.javasteam.steam.steamclient.callbackmgr.CallbackManager
 import `in`.dragonbra.javasteam.steam.steamclient.callbacks.ConnectedCallback
 import `in`.dragonbra.javasteam.steam.steamclient.callbacks.DisconnectedCallback
@@ -48,6 +49,9 @@ import kotlinx.serialization.Serializable
 import kotlinx.serialization.builtins.ListSerializer
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.builtins.serializer
+import okhttp3.ConnectionPool
+import okhttp3.Dispatcher
+import okhttp3.OkHttpClient
 import dev.porthub.BuildConfig
 import dev.porthub.security.KeystoreCipher
 import dev.porthub.security.SecretCodec
@@ -55,6 +59,7 @@ import dev.porthub.security.getSecret
 import dev.porthub.security.putSecret
 import dev.porthub.security.sealLegacy
 import java.io.File
+import java.util.concurrent.TimeUnit
 
 sealed interface SteamState {
     data object SignedOut : SteamState
@@ -113,7 +118,17 @@ class SteamManager(context: Context, private val scope: CoroutineScope) {
     @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
     private val httpPool = Dispatchers.IO.limitedParallelism(16)
 
-    val client = SteamClient()
+    // JavaSteam rotates depot chunks across every CDN host it gets from Steam (~16, each with its own TLS
+    // connection). OkHttp's default pool keeps only 5 idle connections, so with 8 downloads most chunks find
+    // their host's connection evicted and pay a fresh TCP slow start + TLS handshake, which on distant CDN
+    // hosts costs >1 s per 1 MB chunk (~3.4 MiB/s instead of ~11 MiB/s). Keep one idle connection per host.
+    private val steamDispatcher = Dispatcher().apply { maxRequestsPerHost = 8 }
+    private val steamHttpClient = OkHttpClient.Builder()
+        .connectionPool(ConnectionPool(32, 5, TimeUnit.MINUTES))
+        .dispatcher(steamDispatcher)
+        .build()
+    private val steamConfig = SteamConfigurationBuilder().apply { withHttpClient(steamHttpClient) }
+    val client = SteamClient(steamConfig.build())
     private val callbacks = CallbackManager(client)
     private val user: SteamUser = client.getHandler(SteamUser::class.java)!!
     private val apps: SteamApps = client.getHandler(SteamApps::class.java)!!
@@ -175,16 +190,40 @@ class SteamManager(context: Context, private val scope: CoroutineScope) {
         }
     }
     private val lastConnect = java.util.concurrent.atomic.AtomicLong(0)
+    private val connecting = java.util.concurrent.atomic.AtomicBoolean(false)
 
     /**
-     * Starts one connection attempt. JavaSteam crashes (a null connection in its disconnect handler) when
-     * connects overlap, which several requests retrying at once used to cause, so attempts are spaced out.
+     * Starts one connection attempt. JavaSteam's connect() asserts that no previous connection is left (and
+     * crashes if two connects overlap, e.g. when rotating the activity calls resume() again while connecting).
+     * Until a Connected/Disconnected callback arrives, no other connect() may run.
      */
     private fun reconnect() {
+        if (!wantOnline || client.isConnected || connecting.get()) return
         val now = System.currentTimeMillis()
-        val last = lastConnect.get()
-        if (client.isConnected || now - last < CONNECT_SPACING_MS || !lastConnect.compareAndSet(last, now)) return
-        scope.launch { runCatching { if (wantOnline && !client.isConnected) client.connect() } }
+        if (now - lastConnect.get() < CONNECT_SPACING_MS) return
+        startConnect()
+    }
+
+    private fun startConnect() {
+        if (client.isConnected) {
+            connecting.set(false)
+            onConnected()
+            return
+        }
+        if (!connecting.compareAndSet(false, true)) return
+        lastConnect.set(System.currentTimeMillis())
+        scope.launch {
+            try {
+                if (wantOnline && !client.isConnected) client.connect() else connecting.set(false)
+            } catch (t: Throwable) {
+                connecting.set(false)
+                Log.w(TAG, "Steam connect failed", t)
+                if (wantOnline && t !is kotlinx.coroutines.CancellationException) {
+                    delay(3000)
+                    reconnect()
+                }
+            }
+        }
     }
 
     /**
@@ -243,9 +282,12 @@ class SteamManager(context: Context, private val scope: CoroutineScope) {
 
     val hasSavedLogin: Boolean get() = prefs.getString(KEY_TOKEN, null) != null
 
-    /** Resume with the saved refresh token, if any. */
+    /** Resume with the saved refresh token, if any. Called again by Compose after an activity recreation. */
     fun resume() {
         if (!hasSavedLogin) return
+        // Already connecting, signed in, or in a manual login: rotating the screen must not restart it or call
+        // JavaSteam's connect() a second time while the first connection is still being set up.
+        if (wantOnline) return
         begin(Pending.Resume)
     }
 
@@ -281,10 +323,11 @@ class SteamManager(context: Context, private val scope: CoroutineScope) {
         wantOnline = true
         _state.value = SteamState.Connecting
         // connect() resolves the CM server list over HTTP, so keep it off the main thread.
-        scope.launch { if (client.isConnected) onConnected() else client.connect() }
+        if (client.isConnected) onConnected() else startConnect()
     }
 
     private fun onConnected() {
+        connecting.set(false)
         when (val p = pending) {
             Pending.Resume -> {
                 val token = prefs.getSecret(secrets, KEY_TOKEN)
@@ -382,6 +425,7 @@ class SteamManager(context: Context, private val scope: CoroutineScope) {
     }
 
     private fun onDisconnected(cb: DisconnectedCallback) {
+        connecting.set(false)
         Log.i(TAG, "disconnected, userInitiated=${cb.isUserInitiated}")
         loggedOn = false
         licenses = emptyList()

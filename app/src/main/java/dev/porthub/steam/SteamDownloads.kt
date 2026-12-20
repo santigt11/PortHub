@@ -66,6 +66,7 @@ class SteamDownloads(private val steam: SteamManager) {
         val depotFraction = ConcurrentHashMap<Int, Float>()
         val depotBytes = ConcurrentHashMap<Int, Long>()
         val depotSizes = ConcurrentHashMap<Int, Long>()
+        val depotCompressed = ConcurrentHashMap<Int, Long>()
         var failure: Throwable? = null
         val expected = depots.distinct().size
         val lastProgress = AtomicLong(android.os.SystemClock.elapsedRealtime())
@@ -109,6 +110,7 @@ class SteamDownloads(private val steam: SteamManager) {
                     if (folders.compareAndSet(false, true)) {
                         clearFolders(dir, SteamBuilds.listed(dir))
                         depotSizes.putAll(SteamBuilds.sizes(dir, files))
+                        depotCompressed.putAll(SteamBuilds.compressedSizes(dir, files))
                     }
                 }
                 report(status = message)
@@ -122,7 +124,15 @@ class SteamDownloads(private val steam: SteamManager) {
             }
 
             override fun onFileCompleted(depotId: Int, fileName: String, depotPercentComplete: Float) {
-                depotFraction[depotId] = asFraction(depotPercentComplete)
+                val fraction = asFraction(depotPercentComplete)
+                depotFraction[depotId] = fraction
+                // DepotDownloader only calls onChunkCompleted for non-final chunks of a file; the final chunk
+                // reports just onFileCompleted, so a game with many small files would freeze its byte count/rate.
+                depotCompressed[depotId]?.let { total ->
+                    val bytes = (fraction * total).toLong()
+                    depotBytes[depotId] = bytes
+                    if (bytes > 0 && firstChunk.compareAndSet(0L, android.os.SystemClock.elapsedRealtime())) priority.close()
+                }
                 report()
             }
 
@@ -168,10 +178,9 @@ class SteamDownloads(private val steam: SteamManager) {
             // chunk is swallowed silently.
             debug = true,
             maxDownloads = 8,
-            // Each IO thread that decompresses a chunk keeps an 8 MB LZMA window for good (VZipUtil's
-            // ThreadLocal pool). With the defaults (8 decompressions and 8 file writes on top of 8 downloads)
-            // enough threads pick one up to fill PortHub's 512 MB heap mid-download, so keep them few.
-            maxDecompress = 2,
+            // VZipUtil's LZMA windows are capped at four by LzmaWindows (8 MB each), so four decompressions
+            // fit the same heap budget and leave LZMA depots (like Blasphemous) from becoming the next cap.
+            maxDecompress = 4,
             maxFileWrites = if (card) 1 else 2,
             androidEmulation = true,
         ).use { dd ->

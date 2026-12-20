@@ -7,6 +7,7 @@ import dev.porthub.builds.hex
 import dev.porthub.ports.DataPlacer
 import `in`.dragonbra.javasteam.enums.EDepotFileFlag
 import `in`.dragonbra.javasteam.types.DepotManifest
+import `in`.dragonbra.javasteam.types.FileData
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
@@ -26,13 +27,20 @@ object SteamBuilds {
     }.toSet()
 
     /** How many bytes each depot of the download in [dir] has, counting only the files that match [globs] when there are any. */
-    fun sizes(dir: File, globs: List<String> = emptyList()): Map<Int, Long> {
+    fun sizes(dir: File, globs: List<String> = emptyList()): Map<Int, Long> =
+        perDepot(dir, globs) { it.totalSize }
+
+    /** Compressed bytes each depot of the download in [dir] has (what Steam's progress counter counts). */
+    fun compressedSizes(dir: File, globs: List<String> = emptyList()): Map<Int, Long> =
+        perDepot(dir, globs) { file -> file.chunks.sumOf { it.compressedLength.toLong() } }
+
+    private fun perDepot(dir: File, globs: List<String>, sum: (FileData) -> Long): Map<Int, Long> {
         val wanted = globs.map(DataPlacer::globToRegex)
         return File(dir, ".DepotDownloader").listFiles { f -> f.extension == "manifest" }.orEmpty().mapNotNull { list ->
             runCatching {
                 list.name.substringBefore('_').toInt() to DepotManifest.loadFromFile(list.path)!!.files
                     .filter { f -> wanted.isEmpty() || BuildPaths.normalize(f.fileName).let { path -> wanted.any { it.matches(path) } } }
-                    .sumOf { it.totalSize }
+                    .sumOf(sum)
             }.getOrNull()
         }.toMap()
     }
