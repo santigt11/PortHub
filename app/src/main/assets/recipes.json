@@ -4352,6 +4352,75 @@
       "notes": "Runs the game's Linux build on Unity's arm64 Android player through PortHub's Mono64 bridge, on OpenGL ES 3. PortHub downloads Unity's Android player once and converts the game's shaders, textures and FMOD banks on this device; the conversion needs several GB free and takes a while. Allow All files access when the game asks. A controller or the on-screen touch gamepad works. Widescreen displays are filled automatically: gameplay and menus span the full width while the main menu stays 16:9. The game opens without Steam: achievements and online features are off; the Steam Cloud button copies saves between the PC and Internal storage/PortHub/Blasphemous/Saves. The game ran from a prebuilt APK on a Galaxy S24 FE (Exynos 2400e, Android 17); the full PortHub setup still needs a device test. arm64, Android 8+."
     },
     {
+      "id": "silksong-unity",
+      "name": "Hollow Knight: Silksong (PortHub Unity runner)",
+      "game": "Hollow Knight: Silksong",
+      "steamAppIds": [
+        1030300
+      ],
+      "steam": {
+        "os": "linux",
+        "branches": [
+          "public"
+        ],
+        "osArch": "64",
+        "depots": [
+          1030303
+        ]
+      },
+      "apk": {
+        "packageName": "dev.porthub.silksong"
+      },
+      "saves": {
+        "cloud": "%WinAppDataLocalLow%Team Cherry/Hollow Knight Silksong/",
+        "cloudAccountFolder": "default",
+        "target": "PortHub/Hollow Knight Silksong/Saves"
+      },
+      "data": {
+        "mode": "unity"
+      },
+      "unity": {
+        "player": {
+          "version": "6000.0.61f1",
+          "url": "https://download.unity3d.com/download_unity/74a0adb02c31/MacEditorTargetInstaller/UnitySetup-Android-Support-for-Editor-6000.0.61f1.pkg",
+          "sha256": "af590a00ab049870c90b164ca86c1f245c01f2c22511f2a51148c566fa22afd5",
+          "size": 675183137,
+          "libs": [
+            "Variations/il2cpp/Release/Libs/arm64-v8a/libmain.so",
+            "Variations/il2cpp/Release/Libs/arm64-v8a/libunity.so"
+          ],
+          "patchLibunity": false,
+          "classes": "Variations/il2cpp/Release/Classes/classes.jar",
+          "abi": "arm64-v8a"
+        },
+        "dataDir": "Hollow Knight Silksong_Data",
+        "packageName": "dev.porthub.silksong",
+        "stubLibs": [
+          "GalaxyCSharpGlue",
+          "sdkencryptedappticket",
+          "steam_api"
+        ],
+        "androidInput": true,
+        "noPadFallbackKeys": true,
+        "noPadKeyboardKeys": true,
+        "frameRate": 60,
+        "graphicsApis": [
+          21,
+          11
+        ],
+        "streaming": true,
+        "mono64": {
+          "assets": "silksong",
+          "config": "convert.json",
+          "convertStreaming": true,
+          "noInlineTextures": true,
+          "noVerify": true
+        }
+      },
+      "experimental": true,
+      "notes": "Runs the game's Linux build on Unity 6's arm64 IL2CPP player through PortHub's Mono64 bridge. PortHub downloads Unity's Android player once and converts the game's shaders, textures (ASTC) and Addressables bundles on this device: the download is about 9.9 GB, keep about 13 GB free, and conversion takes a while. Uses Vulkan with an OpenGL ES 3 fallback. Experimental: graphics driver selection isn't enabled yet, and the opening cinematic's video shader isn't available on Vulkan. Allow All files access when the game asks. Saves go to Internal storage/PortHub/Hollow Knight Silksong/Saves. The game runs without Steam; the Steam Cloud button copies saves from the PC. Tested with an equivalent prebuilt APK on a Galaxy S24 FE (Exynos 2400e, Android 17). arm64, Android 8+."
+    },
+    {
       "id": "etg-unity",
       "verified": true, "verifiedStores": ["STEAM", "GOG"],
       "name": "Enter the Gungeon (PortHub Unity runner)",
