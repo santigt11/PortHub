@@ -33,6 +33,7 @@ import dev.porthub.ports.CatalogPort
 import dev.porthub.ports.Cabinet
 import dev.porthub.ports.DirectXFile
 import dev.porthub.ports.DataSpec
+import dev.porthub.ports.EsdeExport
 import dev.porthub.ports.Recipe
 import dev.porthub.ports.HadesSetup
 import dev.porthub.ports.HadesSaves
@@ -89,6 +90,7 @@ class Actions(private val ctx: Context) {
     fun setupPart(game: LibraryGame, recipe: Recipe, jobs: Map<String, JobState>): JobState? =
         listOf(downloadKey(game), apkKey(recipe), dataKey(recipe), homeKey(recipe)).firstNotNullOfOrNull { k -> jobs[k]?.takeIf { it.running } }
     fun homeKey(recipe: Recipe) = "home:${recipe.id}"
+    fun esdeKey() = "esde:export"
     fun isoKey(recipe: Recipe) = "iso:${recipe.id}"
     fun cloudKey(game: LibraryGame) = "cloud:${game.key}"
 
@@ -639,6 +641,68 @@ class Actions(private val ctx: Context) {
 
     /** True when [recipe] is played in a shared runner and its home-screen app is installed. */
     fun hasHomeApp(recipe: Recipe) = recipe.launch != null && s.installer.isInstalled(s.homeApps.packageName(recipe))
+
+    /** Installed PortHub apps ES-DE can launch, plus shared-runner games that still need their home-screen app. */
+    private fun esdeApps(): Pair<List<EsdeExport.App>, List<String>> {
+        val apps = mutableListOf<EsdeExport.App>()
+        val needHome = mutableListOf<String>()
+        for (recipe in s.recipes.all) {
+            val title = recipe.game?.takeIf { it.isNotBlank() } ?: recipe.name
+            if (recipe.launch != null) {
+                if (!s.installer.isInstalled(s.installer.knownPackage(recipe))) continue
+                val home = s.homeApps.packageName(recipe)
+                if (!s.installer.isInstalled(home)) {
+                    needHome += title
+                    continue
+                }
+                apps += EsdeExport.App(recipe.id, title, home)
+            } else {
+                val pkg = s.installer.knownPackage(recipe) ?: continue
+                if (!s.installer.isInstalled(pkg)) continue
+                if (recipe.start == null && s.installer.launchIntent(pkg) == null) continue
+                apps += EsdeExport.App(recipe.id, title, pkg, recipe.start?.activity)
+            }
+        }
+        return apps to needHome.distinct()
+    }
+
+    /**
+     * Lets the player choose an ES-DE system folder (usually ROMs/ports) and writes one `.app`
+     * shortcut per installed game, containing the app's package name. ES-DE launches these
+     * directly as native ports; `.steam` files don't apply to PortHub's own apps.
+     */
+    suspend fun exportEsde(): String {
+        val (apps, needHome) = withContext(Dispatchers.IO) { esdeApps() }
+        val shortcuts = EsdeExport.shortcuts(apps)
+        check(shortcuts.isNotEmpty()) {
+            if (needHome.isEmpty()) "No PortHub games are installed yet."
+            else "Add a shared-runner game to the home screen first, then export it."
+        }
+        val prefs = ctx.getSharedPreferences("esde", Context.MODE_PRIVATE)
+        val initial = prefs.getString("tree", null)?.let { Uri.parse(it) }?.takeIf { uri ->
+            ctx.contentResolver.persistedUriPermissions.any { it.uri == uri && it.isWritePermission }
+        }
+        val tree = pickFolder("Choose ES-DE's ports folder", initial) ?: return "Export cancelled"
+        val persisted = runCatching {
+            ctx.contentResolver.takePersistableUriPermission(
+                tree, Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION,
+            )
+        }.isSuccess
+        val count = withContext(Dispatchers.IO) { EsdeExport.write(ctx.contentResolver, tree, shortcuts) }
+        if (persisted) prefs.edit().putString("tree", tree.toString()).apply() else prefs.edit().remove("tree").apply()
+        return buildString {
+            append("Exported $count ES-DE shortcut")
+            append(if (count == 1) "" else "s")
+            append(" (.app). Rescan ES-DE and pick Native port for Ports.")
+            if (needHome.isNotEmpty()) {
+                append(" Skipped ${needHome.size} shared-runner game")
+                append(if (needHome.size == 1) "" else "s")
+                append(": add ")
+                append(if (needHome.size == 1) "it" else "them")
+                append(" to the home screen first.")
+            }
+        }
+    }
 
     /** Makes and installs the home-screen app for a game played in a shared runner ([HomeApps]). */
     fun addToHomeScreen(game: LibraryGame, recipe: Recipe) =

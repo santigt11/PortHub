@@ -579,6 +579,15 @@ copy when the PC has Steam's package; elsewhere those two checks are skipped.
 
 Save sync follows a game folder that was staged on the SD card (`DataPlacer.savesDir`).
 
+### ES-DE shortcuts (2026-12-21)
+
+Settings > "Export for ES-DE" lets the player choose ES-DE's system folder (usually `ROMs/ports`, or `ROMs/androidgames`) and writes one
+`<Game>.app` text file per installed PortHub app with the Android package name (or `package/activity` for recipes with a `start` activity).
+ES-DE reads `.app` via `%ANDROIDAPP%=%FILEINJECT%`; `.steam` files are different (Steam App IDs for GameNative/GameHub Lite/WinNative).
+Shared-runner games (`recipe.launch`, e.g. LÖVE/Butterscotch/RAL) export their home-screen app package when installed and are reported as
+skipped otherwise. Existing shortcuts of the same name are overwritten; the chosen tree is remembered when Android grants persistable access.
+`EsdeExportTest` covers naming, sanitization, activity, deduplication and collisions; 326 unit tests pass.
+
 ### Steam downloads to an SD card (2026-12-17)
 
 JavaSteam 1.8.0 makes up to 50 files their full size before their data arrives. An exFAT card writes every one of those bytes as a zero, so

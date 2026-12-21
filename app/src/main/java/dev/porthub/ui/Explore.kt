@@ -1,7 +1,9 @@
 package dev.porthub.ui
 
+import android.widget.Toast
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
+import androidx.compose.material.icons.automirrored.outlined.OpenInNew
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
@@ -271,6 +273,10 @@ internal fun SettingsScreen(rail: Boolean, menu: () -> Unit, back: () -> Unit, a
 @Composable
 private fun SettingsList(accounts: () -> Unit, focus: (SettingsPage) -> Modifier, go: (SettingsPage) -> Unit) {
     val purple = MaterialTheme.colorScheme.primary
+    val ctx = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val s = PortHubApp.services
+    var exportingEsde by remember { mutableStateOf(false) }
     var drivers by remember { mutableStateOf(false) }
     if (drivers) DriverLibrary { drivers = false }
     Column(
@@ -297,6 +303,25 @@ private fun SettingsList(accounts: () -> Unit, focus: (SettingsPage) -> Modifier
     IconRow(Icons.Outlined.Memory, "Device compatibility", "Warnings and help during setup", focus(SettingsPage.COMPATIBILITY), purple) { go(SettingsPage.COMPATIBILITY) }
     IconRow(Icons.Outlined.Layers, "Graphics drivers", driverLine(drivers), tint = purple) { drivers = true }
     IconRow(Icons.Outlined.Storage, "Storage & downloads", "Where downloads go and when they're deleted", focus(SettingsPage.STORAGE), purple) { go(SettingsPage.STORAGE) }
+    IconRow(
+        Icons.AutoMirrored.Outlined.OpenInNew, "Export for ES-DE",
+        if (exportingEsde) "Choose a folder in the dialog" else "Create .app shortcuts for installed games",
+        tint = purple, later = if (exportingEsde) "Exporting…" else null,
+    ) {
+        if (!exportingEsde) {
+            exportingEsde = true
+            scope.launch {
+                try {
+                    val message = s.actions.exportEsde()
+                    if (message != "Export cancelled") Toast.makeText(ctx, message, Toast.LENGTH_LONG).show()
+                } catch (e: Exception) {
+                    Toast.makeText(ctx, e.message ?: "Couldn't export shortcuts", Toast.LENGTH_LONG).show()
+                } finally {
+                    exportingEsde = false
+                }
+            }
+        }
+    }
     IconRow(Icons.Outlined.Cloud, "Save management", "", tint = purple, later = "One place for every game isn't ready yet. Use the cloud on a game's page") {}
     line()
     label("PortHub")
