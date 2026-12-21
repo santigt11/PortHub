@@ -65,6 +65,9 @@ public final class GameActivity extends NativeActivity {
             System.load(new File(fmod, "libfmodstudio.so").getAbsolutePath());
         }
         super.onCreate(state);
+        // SetupActivity loads it too, but starting the game from the home screen doesn't run that:
+        // this lets Java find nativePad/nativeTouch/nativeSuspend/nativeBack.
+        System.loadLibrary("hadesprobe");
         if ("on".equals(BridgeProvider.property(this, "touch"))) {
             touch = new TouchOverlay(this, BridgeProvider.property(this, "host"), new TouchOverlay.Backend() {
                 @Override public void pad(int b, float[] a) { nativePad(b, a[0], a[1], a[2], a[3], a[4], a[5]); }
