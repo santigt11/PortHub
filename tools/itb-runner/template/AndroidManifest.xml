@@ -8,14 +8,14 @@
         android:extractNativeLibs="true" android:requestLegacyExternalStorage="true" android:isGame="true"
         android:allowBackup="false">
         <activity android:name="dev.porthub.itbprobe.LaunchActivity" android:exported="true"
-            android:screenOrientation="sensorLandscape" android:launchMode="singleTask">
+            android:screenOrientation="userLandscape" android:launchMode="singleTask">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
         </activity>
         <activity android:name="dev.porthub.itbprobe.GameActivity" android:exported="false"
-            android:screenOrientation="sensorLandscape" android:launchMode="singleTask"
+            android:screenOrientation="userLandscape" android:launchMode="singleTask"
             android:windowSoftInputMode="stateAlwaysHidden|adjustNothing"
             android:configChanges="mcc|mnc|locale|touchscreen|keyboard|keyboardHidden|navigation|orientation|screenLayout|uiMode|screenSize|smallestScreenSize|fontScale|layoutDirection|density">
             <meta-data android:name="android.app.lib_name" android:value="porthub_itb" />

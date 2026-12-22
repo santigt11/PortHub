@@ -4,7 +4,7 @@
     <uses-feature android:name="android.hardware.vulkan.version" android:version="0x00401000" android:required="true"/>
     <application android:allowBackup="false" android:debuggable="true" android:extractNativeLibs="true"
         android:label="Keep Driving Probe" android:theme="@android:style/Theme.NoTitleBar.Fullscreen">
-        <activity android:name="dev.porthub.kdprobe.GameActivity" android:screenOrientation="landscape"
+        <activity android:name="dev.porthub.kdprobe.GameActivity" android:screenOrientation="userLandscape"
             android:launchMode="singleTask" android:configChanges="orientation|screenSize|keyboardHidden"
             android:exported="true">
             <intent-filter>

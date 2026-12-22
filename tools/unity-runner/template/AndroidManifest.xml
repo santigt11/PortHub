@@ -9,7 +9,7 @@
     <application android:theme="@style/GameTheme" android:icon="@drawable/ic_launcher" android:label="@string/app_name"
         android:extractNativeLibs="true" android:requestLegacyExternalStorage="true" android:isGame="true" android:hardwareAccelerated="false">
         <activity android:name="dev.porthub.unityrunner.GameActivity" android:exported="true" android:launchMode="singleTask"
-            android:screenOrientation="sensorLandscape"
+            android:screenOrientation="userLandscape"
             android:configChanges="mcc|mnc|locale|touchscreen|keyboard|keyboardHidden|navigation|orientation|screenLayout|uiMode|screenSize|smallestScreenSize|fontScale|layoutDirection|density">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
