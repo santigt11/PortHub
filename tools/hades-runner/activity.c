@@ -103,6 +103,7 @@ static void resume_game(ANativeActivity *app)
     render_pause(0);
 }
 void display_window(int width, int height);
+void display_set_native_window(ANativeWindow *window);
 
 void attach_input(ANativeActivity *, AInputQueue *);
 void detach_input(ANativeActivity *, AInputQueue *);
@@ -132,6 +133,7 @@ static void created(ANativeActivity *app, ANativeWindow *window)
     }
     fprintf(stderr, "[hades] persistent surface %d\n", persistent != NULL);
     hades_set_window(persistent ? persistent : window);
+    display_set_native_window(persistent ? persistent : window);
     if (resumed) render_pause(0);
     if (started) return;
     started = 1;
@@ -153,9 +155,14 @@ static void destroyed(ANativeActivity *app, ANativeWindow *window)
     if (!persistent) hades_set_window(NULL);
 }
 
+static void destroy(ANativeActivity *app)
+{
+    (void)app;
+}
+
 void ANativeActivity_onCreate(ANativeActivity *app, void *state, size_t size)
 {
-    (void)state; (void)size;
+    (void)size;
     if (chdir(app->internalDataPath) || !freopen("probe.log", "w", stderr)) {
         ANativeActivity_finish(app);
         return;
@@ -164,9 +171,17 @@ void ANativeActivity_onCreate(ANativeActivity *app, void *state, size_t size)
     audio_init();
     app->callbacks->onPause = pause_game;
     app->callbacks->onResume = resume_game;
+    app->callbacks->onDestroy = destroy;
     app->callbacks->onInputQueueCreated = attach_input;
     app->callbacks->onWindowFocusChanged = input_focus;
     app->callbacks->onInputQueueDestroyed = detach_input;
     app->callbacks->onNativeWindowCreated = created;
     app->callbacks->onNativeWindowDestroyed = destroyed;
+}
+
+void hades_save_caches_now(void);
+JNIEXPORT void JNICALL Java_dev_porthub_hadesprobe_GameActivity_nativeSaveCaches(JNIEnv *env, jclass cls)
+{
+    (void)env; (void)cls;
+    hades_save_caches_now();
 }

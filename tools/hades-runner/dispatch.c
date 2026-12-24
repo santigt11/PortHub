@@ -6,20 +6,57 @@
 #include <unistd.h>
 #include <pthread.h>
 #include <time.h>
+#include <stdlib.h>
 #include <sys/system_properties.h>
+#include <android/log.h>
+
+#define CACHE_LOG(...) __android_log_print(ANDROID_LOG_INFO, "hades_cache", __VA_ARGS__)
+#define FRAME_LOG(...) __android_log_print(ANDROID_LOG_INFO, "hades_frame", __VA_ARGS__)
+// Box64: escribe en disco las traducciones JIT de los módulos guest (dynacache.c).
+extern void SerializeAllMapping(void);
+static long long mono_ns(void)
+{
+    struct timespec t;
+    clock_gettime(CLOCK_MONOTONIC, &t);
+    return (long long)t.tv_sec * 1000000000LL + t.tv_nsec;
+}
+static long long last_acquire_ns, last_copy_fence_ns, last_copy_submit_ns;
+static unsigned long long pipelines_call_ns;
 
 int hades_fps_choice_now(void);
 int hades_fps_limit_now(void);
 void hades_fps_persist(int choice);
+void display_set_frame_rate(int fps);
 
 static pthread_mutex_t frame_lock = PTHREAD_MUTEX_INITIALIZER;
 static pthread_cond_t frame_ready = PTHREAD_COND_INITIALIZER;
 static int paused;
+static int save_requested, save_complete;
+static void flush_caches(void);
 void render_pause(int pause)
 {
     pthread_mutex_lock(&frame_lock);
     paused = pause;
-    if (!pause) pthread_cond_signal(&frame_ready);
+    // Al pausar (Home, salir) el hilo del motor guarda las cachés antes de quedar detenido.
+    if (pause) save_requested = 1;
+    pthread_cond_broadcast(&frame_ready);
+    pthread_mutex_unlock(&frame_lock);
+}
+
+// Llamada desde Java antes de cerrar el proceso: pide al hilo del motor que guarde
+// cachés y espera (como máximo 5 s) a que termine.
+void hades_save_caches_now(void)
+{
+    struct timespec ts;
+    clock_gettime(CLOCK_REALTIME, &ts);
+    ts.tv_sec += 5;
+    pthread_mutex_lock(&frame_lock);
+    save_complete = 0;
+    save_requested = 1;
+    pthread_cond_broadcast(&frame_ready);
+    while (!save_complete) {
+        if (pthread_cond_timedwait(&frame_ready, &frame_lock, &ts) != 0) break;
+    }
     pthread_mutex_unlock(&frame_lock);
 }
 
@@ -63,8 +100,13 @@ static int imitate(const char *name, int otherwise)
 }
 static int hides_bc7(VkFormat format)
 {
-    return (format == VK_FORMAT_BC7_UNORM_BLOCK || format == VK_FORMAT_BC7_SRGB_BLOCK) &&
-        !imitate("debug.porthub.hades.bc7", 1);
+    if (format != VK_FORMAT_BC7_UNORM_BLOCK && format != VK_FORMAT_BC7_SRGB_BLOCK) return 0;
+    char text[PROP_VALUE_MAX];
+    if (__system_property_get("debug.porthub.hades.bc7", text) > 0) return atoi(text) == 0;
+    // Hades instalado con paquetes BC3 (porthub.properties bc3=on, exportado por DriverStart):
+    // un driver puede anunciar BC7 emulado y el motor buscaría Packages/720p, que no están descargados.
+    const char *bc3 = getenv("PORTHUB_HADES_BC3");
+    return bc3 && bc3[0] && bc3[0] != '0';
 }
 static void format_properties(VkPhysicalDevice gpu, VkFormat format, VkFormatProperties *out)
 {
@@ -104,6 +146,7 @@ static void *device_proc(VkDevice device, const char *name);
 static VkPipelineCache warm_cache;
 static VkDevice warm_device;
 static char cache_path[96];
+static unsigned long long pipelines_made, pipelines_saved;
 enum { CACHE_LIMIT = 64 << 20 };
 static void open_cache(VkDevice device, const VkPhysicalDeviceProperties *gpu)
 {
@@ -126,25 +169,57 @@ static void open_cache(VkDevice device, const VkPhysicalDeviceProperties *gpu)
     if (vkCreatePipelineCache(device, &ci, NULL, &warm_cache) == VK_SUCCESS) {
         warm_device = device;
         fprintf(stderr, "[hades] reused %zu pipeline bytes\n", ci.initialDataSize);
+        CACHE_LOG("pipeline cache: reuse %zu bytes from %s", ci.initialDataSize, cache_path);
     } else warm_cache = VK_NULL_HANDLE;
     free(data);
 }
-static void save_cache(void)
+static int save_cache(int force)
 {
+    if (!warm_cache) return 0;
+    unsigned long long made = __atomic_load_n(&pipelines_made, __ATOMIC_RELAXED);
+    if (!force && made == pipelines_saved) return 0;
+    struct timespec t0, t1;
+    clock_gettime(CLOCK_MONOTONIC, &t0);
     size_t n = 0;
-    if (!warm_cache || vkGetPipelineCacheData(warm_device, warm_cache, &n, NULL) ||
-        n <= 32 || n > CACHE_LIMIT) return;
+    if (vkGetPipelineCacheData(warm_device, warm_cache, &n, NULL) ||
+        n <= 32 || n > CACHE_LIMIT) return 0;
     void *data = malloc(n);
-    if (!data) return;
+    if (!data) return 0;
+    int saved = 0;
     if (vkGetPipelineCacheData(warm_device, warm_cache, &n, data) == VK_SUCCESS) {
         FILE *f = fopen("pipelines.tmp", "wb");
         if (f) {
             int ok = fwrite(data, 1, n, f) == n;
-            if (!fclose(f) && ok) rename("pipelines.tmp", cache_path);
+            if (!fclose(f) && ok) { rename("pipelines.tmp", cache_path); saved = 1; }
             else unlink("pipelines.tmp");
         }
     }
     free(data);
+    clock_gettime(CLOCK_MONOTONIC, &t1);
+    double ms = (t1.tv_sec - t0.tv_sec) * 1000.0 + (t1.tv_nsec - t0.tv_nsec) / 1e6;
+    if (saved) {
+        pipelines_saved = made;
+        CACHE_LOG("pipeline cache: saved %zu bytes (%llu pipelines) in %.1f ms -> %s", n, made, ms, cache_path);
+        fprintf(stderr, "[hades] saved %zu pipeline bytes in %.1f ms\n", n, ms);
+    }
+    return saved;
+}
+static void flush_caches(void)
+{
+    save_cache(0);
+    struct timespec t0, t1;
+    clock_gettime(CLOCK_MONOTONIC, &t0);
+    extern void SerializeAllMapping(void);
+    SerializeAllMapping();
+    clock_gettime(CLOCK_MONOTONIC, &t1);
+    double ms = (t1.tv_sec - t0.tv_sec) * 1000.0 + (t1.tv_nsec - t0.tv_nsec) / 1e6;
+    int files = 0;
+    long long bytes = 0;
+    const char *dir = getenv("BOX64_DYNACACHE_FOLDER");
+    extern void hades_dynacache_stats(const char *, int *, long long *);
+    if (dir) hades_dynacache_stats(dir, &files, &bytes);
+    CACHE_LOG("dynacache: SerializeAllMapping() %.1f ms -> %d archivos, %lld bytes", ms, files, bytes);
+    fprintf(stderr, "[hades] dynacache serialized in %.1f ms (%d files, %lld bytes)\n", ms, files, bytes);
 }
 static void drop_device(VkDevice d, const void *guest)
 {
@@ -152,6 +227,7 @@ static void drop_device(VkDevice d, const void *guest)
     if (chain.device == d) drop_chain();
     clear_queues(d);
     if (d == warm_device) {
+        save_cache(1);
         vkDestroyPipelineCache(d, warm_cache, NULL);
         warm_device = VK_NULL_HANDLE;
         warm_cache = VK_NULL_HANDLE;
@@ -356,6 +432,8 @@ static VkResult make_swap(VkDevice d, const VkSwapchainCreateInfoKHR *ci, const 
     if (!r) counted = vkGetSwapchainImagesKHR(d, *out, &count, NULL);
     fprintf(stderr, "[hades] swapchain %ux%u result %d, asked for %u images, got %u\n",
             ci->imageExtent.width, ci->imageExtent.height, r, local.minImageCount, count);
+    FRAME_LOG("swapchain %ux%u asked=%u got=%u copy=%d", ci->imageExtent.width,
+              ci->imageExtent.height, local.minImageCount, count, count > GUEST_IMAGES && copies);
     if (r) return r;
     if (counted != VK_SUCCESS) {
         vkDestroySwapchainKHR(d, *out, NULL);
@@ -391,8 +469,10 @@ static VkResult copy_frame(VkDevice d, u32 family, VkQueue q, const VkPresentInf
             .commandPool = chain.pool, .level = VK_COMMAND_BUFFER_LEVEL_PRIMARY, .commandBufferCount = chain.real_count};
         if ((r = vkAllocateCommandBuffers(d, &ai, chain.commands))) return r;
     } else if (chain.family != family) return VK_ERROR_DEVICE_LOST;
+    long long tf = mono_ns();
     if ((r = vkWaitForFences(d, 1, &chain.done[real], VK_TRUE, UINT64_MAX)) ||
         (r = vkResetFences(d, 1, &chain.done[real]))) return r;
+    last_copy_fence_ns = mono_ns() - tf;
     VkCommandBuffer c = chain.commands[real];
     VkCommandBufferBeginInfo bi = {.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO,
         .flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT};
@@ -435,7 +515,12 @@ static VkResult copy_frame(VkDevice d, u32 family, VkQueue q, const VkPresentInf
     VkSubmitInfo si = {.sType = VK_STRUCTURE_TYPE_SUBMIT_INFO,
         .waitSemaphoreCount = info->waitSemaphoreCount, .pWaitSemaphores = info->pWaitSemaphores, .pWaitDstStageMask = stages,
         .commandBufferCount = 1, .pCommandBuffers = &c, .signalSemaphoreCount = 1, .pSignalSemaphores = &chain.copied[real]};
-    return vkQueueSubmit(q, 1, &si, chain.done[real]);
+    long long ts = mono_ns();
+    r = vkQueueSubmit(q, 1, &si, chain.done[real]);
+    last_copy_submit_ns = mono_ns() - ts;
+    if (last_copy_submit_ns > 5000000LL)
+        FRAME_LOG("slow copy vkQueueSubmit %.1f ms", last_copy_submit_ns / 1e6);
+    return r;
 }
 static VkImage back[16];
 static unsigned back_count;
@@ -473,7 +558,49 @@ static VkResult pipelines(VkDevice d, VkPipelineCache cache, u32 n,
 {
     (void)a;
     if (!cache && d == warm_device) cache = warm_cache;
-    return vkCreateGraphicsPipelines(d, cache, n, infos, NULL, out);
+    long long t = mono_ns();
+    VkResult r = vkCreateGraphicsPipelines(d, cache, n, infos, NULL, out);
+    long long elapsed = mono_ns() - t;
+    if (r == VK_SUCCESS && cache && cache == warm_cache && n) {
+        __atomic_add_fetch(&pipelines_made, n, __ATOMIC_RELAXED);
+        __atomic_add_fetch(&pipelines_call_ns, (unsigned long long)elapsed, __ATOMIC_RELAXED);
+    }
+    if (elapsed > 5000000LL)
+        FRAME_LOG("slow vkCreateGraphicsPipelines %.1f ms n=%u", elapsed / 1e6, n);
+    return r;
+}
+static VkResult wait_fences(VkDevice d, u32 n, const VkFence *fences, VkBool32 all, u64 timeout)
+{
+    long long t = mono_ns();
+    VkResult r = vkWaitForFences(d, n, fences, all, timeout);
+    long long ms = (mono_ns() - t) / 1000000LL;
+    if (ms >= 5) FRAME_LOG("slow engine vkWaitForFences %lld ms n=%u timeout=%llu ret=%d",
+                           ms, n, (unsigned long long)timeout, r);
+    return r;
+}
+static VkResult queue_submit(VkQueue q, u32 n, const VkSubmitInfo *submits, VkFence fence)
+{
+    long long t = mono_ns();
+    VkResult r = vkQueueSubmit(q, n, submits, fence);
+    long long ms = (mono_ns() - t) / 1000000LL;
+    if (ms >= 5) FRAME_LOG("slow engine vkQueueSubmit %lld ms n=%u ret=%d", ms, n, r);
+    return r;
+}
+static VkResult queue_wait_idle(VkQueue q)
+{
+    long long t = mono_ns();
+    VkResult r = vkQueueWaitIdle(q);
+    long long ms = (mono_ns() - t) / 1000000LL;
+    if (ms >= 5) FRAME_LOG("slow vkQueueWaitIdle %lld ms ret=%d", ms, r);
+    return r;
+}
+static VkResult device_wait_idle(VkDevice d)
+{
+    long long t = mono_ns();
+    VkResult r = vkDeviceWaitIdle(d);
+    long long ms = (mono_ns() - t) / 1000000LL;
+    if (ms >= 5) FRAME_LOG("slow vkDeviceWaitIdle %lld ms ret=%d", ms, r);
+    return r;
 }
 // A landscape SurfaceView on a portrait-native display can remain
 // suboptimal for its entire lifetime. Its images are still presentable.
@@ -481,9 +608,28 @@ static VkResult acquire(VkDevice d, VkSwapchainKHR swap, u64 delay,
                         VkSemaphore semaphore, VkFence fence, u32 *index)
 {
     pthread_mutex_lock(&frame_lock);
-    while (paused) pthread_cond_wait(&frame_ready, &frame_lock);
+    for (;;) {
+        if (save_requested) {
+            save_requested = 0;
+            pthread_mutex_unlock(&frame_lock);
+            flush_caches();
+            pthread_mutex_lock(&frame_lock);
+            save_complete = 1;
+            pthread_cond_broadcast(&frame_ready);
+            continue;
+        }
+        if (paused) {
+            pthread_cond_wait(&frame_ready, &frame_lock);
+            continue;
+        }
+        break;
+    }
     pthread_mutex_unlock(&frame_lock);
+    long long ta = mono_ns();
     VkResult r = vkAcquireNextImageKHR(d, swap, delay, semaphore, fence, index);
+    last_acquire_ns = mono_ns() - ta;
+    if (last_acquire_ns > 5000000LL)
+        FRAME_LOG("slow acquire %.1f ms ret=%d", last_acquire_ns / 1e6, r);
     if (swap == chain.swap && chain.swap && (r == VK_SUCCESS || r == VK_SUBOPTIMAL_KHR)) {
         unsigned mine = chain.next;
         chain.next = (mine + 1) % GUEST_IMAGES;
@@ -503,6 +649,13 @@ static VkResult present(VkQueue q, const VkPresentInfoKHR *info)
 {
     static unsigned frames;
     static struct timespec start;
+    static long long last_entry, last_exit;
+    static unsigned slow_logs;
+    static unsigned interval_slow;
+    static long long interval_max_gap, interval_max_copy, interval_max_present, interval_max_sleep, interval_max_pipe, interval_max_dt;
+    long long t_entry = mono_ns();
+    long long copy_ns = 0, present_ns = 0, sleep_ns = 0, input_ns = 0;
+    last_copy_fence_ns = last_copy_submit_ns = 0;
     VkResult r;
     if (chain.swap && info->swapchainCount == 1 && info->pSwapchains[0] == chain.swap) {
         unsigned mine = info->pImageIndices[0];
@@ -516,12 +669,23 @@ static VkResult present(VkQueue q, const VkPresentInfoKHR *info)
             fprintf(stderr, "[hades] present on an unregistered queue or image\n");
             r = VK_ERROR_DEVICE_LOST;
         } else {
+            long long tc = mono_ns();
             r = copy_frame(entry->device, entry->family, q, info, mine, real);
-            if (r == VK_SUCCESS) r = vkQueuePresentKHR(q, &local);
+            copy_ns = mono_ns() - tc;
+            if (r == VK_SUCCESS) {
+                long long tp = mono_ns();
+                r = vkQueuePresentKHR(q, &local);
+                present_ns = mono_ns() - tp;
+            }
         }
-    } else r = vkQueuePresentKHR(q, info);
+    } else {
+        long long tp = mono_ns();
+        r = vkQueuePresentKHR(q, info);
+        present_ns = mono_ns() - tp;
+    }
+    long long ti = mono_ns();
     input_frame();
-    if (frames == 0) save_cache();
+    input_ns = mono_ns() - ti;
     if (frames % 300 == 0) {
         struct timespec now;
         clock_gettime(CLOCK_MONOTONIC, &now);
@@ -540,13 +704,16 @@ static VkResult present(VkQueue q, const VkPresentInfoKHR *info)
         hades_fps_persist(choice);
     }
     int limit = hades_fps_limit_now();
+    display_set_frame_rate(limit);
     static struct timespec next;
     if (limit > 0) {
         struct timespec now;
         clock_gettime(CLOCK_MONOTONIC, &now);
         if (!next.tv_sec && !next.tv_nsec) next = now;
         if (now.tv_sec < next.tv_sec || (now.tv_sec == next.tv_sec && now.tv_nsec < next.tv_nsec)) {
+            long long ts = mono_ns();
             clock_nanosleep(CLOCK_MONOTONIC, TIMER_ABSTIME, &next, NULL);
+            sleep_ns = mono_ns() - ts;
             clock_gettime(CLOCK_MONOTONIC, &now);
         }
         long long period = 1000000000LL / limit;
@@ -562,6 +729,50 @@ static VkResult present(VkQueue q, const VkPresentInfoKHR *info)
     } else {
         next.tv_sec = next.tv_nsec = 0;
     }
+    // Diagnóstico: desglose de frames lentos (>24 ms de intervalo o fase >5 ms).
+    long long t_exit = mono_ns();
+    long long gap_ns = last_exit ? t_entry - last_exit : 0;
+    long long dt_ns = last_entry ? t_entry - last_entry : 0;
+    static unsigned long long last_pipes;
+    unsigned long long pipes_now = __atomic_load_n(&pipelines_made, __ATOMIC_RELAXED);
+    unsigned long long pipe_ns = __atomic_exchange_n(&pipelines_call_ns, 0, __ATOMIC_RELAXED);
+    unsigned pipes_delta = (unsigned)(pipes_now - last_pipes);
+    // El sleep normal del limitador de FPS (~16 ms a 60) no cuenta como tirón;
+    // solo un frame que pierde el objetivo (dt >24 ms) o una fase anormalmente lenta.
+    int slow = dt_ns > 24000000LL || gap_ns > 20000000LL || copy_ns > 5000000LL ||
+               present_ns > 5000000LL || sleep_ns > 25000000LL || pipe_ns > 3000000LL ||
+               last_copy_fence_ns > 5000000LL || last_acquire_ns > 5000000LL;
+    if (slow) {
+        interval_slow++;
+        if (slow_logs < 160 || slow_logs % 30 == 0)
+            FRAME_LOG("SLOW f=%u dt=%.1f gap=%.1f acq=%.1f copy=%.1f fence=%.1f submit=%.1f pres=%.1f sleep=%.1f in=%.1f pipe=%u/%.1f fps=%d lim=%d",
+                      frames, dt_ns / 1e6, gap_ns / 1e6, last_acquire_ns / 1e6, copy_ns / 1e6,
+                      last_copy_fence_ns / 1e6, last_copy_submit_ns / 1e6, present_ns / 1e6,
+                      sleep_ns / 1e6, input_ns / 1e6, pipes_delta, pipe_ns / 1e6,
+                      hades_fps_choice_now(), limit);
+        slow_logs++;
+    }
+    if (dt_ns > interval_max_dt) interval_max_dt = dt_ns;
+    if (gap_ns > interval_max_gap) interval_max_gap = gap_ns;
+    if (copy_ns > interval_max_copy) interval_max_copy = copy_ns;
+    if (present_ns > interval_max_present) interval_max_present = present_ns;
+    if (sleep_ns > interval_max_sleep) interval_max_sleep = sleep_ns;
+    if ((long long)pipe_ns > interval_max_pipe) interval_max_pipe = (long long)pipe_ns;
+    if (frames && frames % 300 == 0)
+        FRAME_LOG("SUMMARY f=%u slow=%u max_dt=%.1f max_gap=%.1f max_copy=%.1f max_pres=%.1f max_sleep=%.1f max_pipe=%.1f",
+                  frames, interval_slow, interval_max_dt / 1e6, interval_max_gap / 1e6,
+                  interval_max_copy / 1e6, interval_max_present / 1e6, interval_max_sleep / 1e6,
+                  interval_max_pipe / 1e6);
+    if (frames && frames % 300 == 0) {
+        interval_slow = 0; interval_max_dt = interval_max_gap = interval_max_copy = interval_max_present = 0;
+        interval_max_sleep = interval_max_pipe = 0;
+    }
+    if (frames == 0)
+        FRAME_LOG("START fps=%d lim=%d swap_copy=%d real=%u", hades_fps_choice_now(), limit,
+                  chain.swap && chain.real_count > GUEST_IMAGES, chain.real_count);
+    last_pipes = pipes_now;
+    last_entry = t_entry;
+    last_exit = t_exit;
     return r == VK_SUBOPTIMAL_KHR ? VK_SUCCESS : r;
 }
 static void drop_pipeline(VkDevice d, VkPipeline p, const void *a)
@@ -617,7 +828,7 @@ static struct { bx_import_t im; void *bridge; } commands[] = {
     ENTRY(vkCreateSwapchainKHR, make_swap), ENTRY(vkDestroySwapchainKHR, drop_swap),
     ENTRY(vkGetSwapchainImagesKHR, swap_images), ENTRY(vkAcquireNextImageKHR, acquire), ENTRY(vkQueuePresentKHR, present),
     ENTRY(vkGetDeviceQueue, get_queue), ENTRY(vkGetDeviceQueue2, get_queue2),
-    DIRECT(vkDeviceWaitIdle), DIRECT(vkQueueWaitIdle), DIRECT(vkQueueSubmit),
+    ENTRY(vkDeviceWaitIdle, device_wait_idle), ENTRY(vkQueueWaitIdle, queue_wait_idle), ENTRY(vkQueueSubmit, queue_submit),
     DIRECT(vkAllocateCommandBuffers), DIRECT(vkFreeCommandBuffers), DIRECT(vkResetCommandPool),
     DIRECT(vkBeginCommandBuffer), DIRECT(vkEndCommandBuffer), DIRECT(vkResetCommandBuffer),
     ENTRY(vkCreateDescriptorUpdateTemplateKHR, make_DescriptorUpdateTemplate),
@@ -625,7 +836,7 @@ static struct { bx_import_t im; void *bridge; } commands[] = {
     ENTRY(vkUpdateDescriptorSetWithTemplateKHR, NULL),
     DIRECT(vkUpdateDescriptorSetWithTemplate),
     DIRECT(vkAllocateDescriptorSets), DIRECT(vkUpdateDescriptorSets), DIRECT(vkFreeDescriptorSets),
-    DIRECT(vkResetDescriptorPool), DIRECT(vkGetFenceStatus), DIRECT(vkWaitForFences), DIRECT(vkResetFences),
+    DIRECT(vkResetDescriptorPool), DIRECT(vkGetFenceStatus), ENTRY(vkWaitForFences, wait_fences), DIRECT(vkResetFences),
     DIRECT(vkGetBufferMemoryRequirements), DIRECT(vkGetImageMemoryRequirements),
     DIRECT(vkGetBufferMemoryRequirements2), DIRECT(vkGetImageMemoryRequirements2),
     ENTRY(vkGetBufferMemoryRequirements2KHR, NULL),

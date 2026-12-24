@@ -24,6 +24,8 @@ public final class GameActivity extends NativeActivity {
     private static native void nativeTouch(float x, float y, boolean down);
     private static native void nativeSuspend(boolean on);
     private static native void nativeBack();
+    // Guarda DynaCache de Box64 y la caché de pipelines Vulkan antes de cerrar.
+    private static native void nativeSaveCaches();
     // Static: Activity recreation must keep presenting the same buffer queue
     // the native runner already owns (see renderSurface()).
     private static SurfaceControl layer;
@@ -64,16 +66,18 @@ public final class GameActivity extends NativeActivity {
             System.load(new File(fmod, "libfmod.so").getAbsolutePath());
             System.load(new File(fmod, "libfmodstudio.so").getAbsolutePath());
         }
-        super.onCreate(state);
         // SetupActivity loads it too, but starting the game from the home screen doesn't run that:
-        // this lets Java find nativePad/nativeTouch/nativeSuspend/nativeBack.
+        // NativeActivity's own loader does not expose JNI methods, so register it before onCreate.
         System.loadLibrary("hadesprobe");
+        super.onCreate(state);
         if ("on".equals(BridgeProvider.property(this, "touch"))) {
             touch = new TouchOverlay(this, BridgeProvider.property(this, "host"), new TouchOverlay.Backend() {
                 @Override public void pad(int b, float[] a) { nativePad(b, a[0], a[1], a[2], a[3], a[4], a[5]); }
                 @Override public void touch(float x, float y, boolean down) { nativeTouch(x, y, down); }
                 @Override public void suspend(boolean on) { nativeSuspend(on); }
                 @Override public void exit() {
+                    // Antes de matar el proceso, que el hilo del motor guarde las cachés.
+                    nativeSaveCaches();
                     Starts.ok(GameActivity.this);
                     finishAndRemoveTask();
                     android.os.Process.killProcess(android.os.Process.myPid());

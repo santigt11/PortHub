@@ -56,6 +56,17 @@ static int format(char *dst, size_t cap, const char *fmt, const u64 *args)
     return (int)used;
 }
 
+// Variantes clásicas msvcrt: en MSVC x64 va_list apunta a slots de 8 bytes, igual que en __stdio_common_*.
+static int kd_vsprintf(char *out, const char *fmt, const u64 *args) { return format(out, INT_MAX, fmt, args); }
+static int kd_vsnprintf(char *out, size_t cap, const char *fmt, const u64 *args) { return format(out, cap, fmt, args); }
+static int kd_vfprintf2(FILE *f, const char *fmt, const u64 *args)
+{
+    char buf[4096];
+    int n = format(buf, sizeof buf, fmt, args);
+    if (f && n > 0) fwrite(buf, 1, (size_t)n, f);
+    return n;
+}
+
 static int common(u64 flags, char *out, size_t cap, const char *fmt, void *locale, const u64 *args)
 {
     (void)locale;
@@ -115,6 +126,7 @@ static int scan(u64 flags, const char *text, size_t n, const char *fmt, void *lo
 #define IO(name, fn) {"api-ms-win-crt-stdio-l1-1-0.dll", name, (void *)(fn), 0}
 bx_import_t hades_stdio[] = {
     IO("__stdio_common_vsprintf", common), IO("__stdio_common_vsprintf_s", common),
+    IO("vsprintf", kd_vsprintf), IO("vsnprintf", kd_vsnprintf), IO("vfprintf", kd_vfprintf2),
     IO("__stdio_common_vsscanf", scan),
     IO("_wfopen_s", safe_open), IO("_wfsopen", open_wide),
     IO("fclose", fclose), IO("fread", fread), IO("fwrite", fwrite),

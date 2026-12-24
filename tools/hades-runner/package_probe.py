@@ -12,6 +12,8 @@ parser.add_argument("--sdk", type=Path, default=os.environ.get("ANDROID_HOME"))
 parser.add_argument("--tools", default="36.0.0")
 parser.add_argument("--ndk", default="28.2.13676358")
 parser.add_argument("--assets", type=Path, help="Prepare the optional PortHub runner asset directory")
+parser.add_argument("--extra-libs", type=Path, nargs="*", default=[], help="Libraries to add to the standalone debug APK")
+parser.add_argument("--properties", type=Path, help="porthub.properties for the standalone debug APK")
 args = parser.parse_args()
 if not args.sdk:
     parser.error("Set ANDROID_HOME or pass --sdk")
@@ -64,6 +66,11 @@ with ZipFile(out / "unsigned.apk", "a") as apk:
     apk.write(src / "Box64-LICENSE.txt", "assets/Box64-LICENSE.txt")
     apk.write(src / "WIDESCREEN-LICENSES.txt", "assets/WIDESCREEN-LICENSES.txt")
     apk.write(out / "probe.so", "lib/arm64-v8a/libhadesprobe.so")
+    if not args.assets:
+        for lib in args.extra_libs:
+            apk.write(lib, "lib/arm64-v8a/" + lib.name)
+        if args.properties:
+            apk.write(args.properties, "assets/porthub.properties")
 execute(tools / "zipalign", "-f", "4", "unsigned.apk", "aligned.apk")
 if args.assets:
     target = args.assets.resolve() / "hades"

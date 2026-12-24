@@ -2,6 +2,9 @@
 // Android window. Stop explicitly when the game requests one.
 #include "shim.h"
 #include <unistd.h>
+#include <dlfcn.h>
+#include <android/log.h>
+#include <android/native_window.h>
 
 typedef struct { int left, top, right, bottom; } rect_t;
 typedef struct { u32 size; rect_t monitor, work; u32 flags; } monitor_t;
@@ -127,6 +130,37 @@ static u64 call_proc(void *proc, void *hwnd, u32 msg, u64 wp, u64 lp)
 {
     return proc ? bx_call(proc, 4, (u64)hwnd, (u64)msg, wp, lp) : 0;
 }
+static ANativeWindow *window_for_rate;
+static int requested_rate = -1;
+
+void display_set_native_window(ANativeWindow *window)
+{
+    __atomic_store_n(&window_for_rate, window, __ATOMIC_RELEASE);
+    __atomic_store_n(&requested_rate, -1, __ATOMIC_RELAXED);
+}
+
+// Pide al sistema que ajuste el refresco de la pantalla al límite de FPS. Cuando el límite
+// coincide con el refresco, el vsync (FIFO) marca el ritmo y el limitador por software no
+// tiene que dormir los mismos milisegundos otra vez. Si el dispositivo no lo permite, se
+// ignora el resultado y el limitador software sigue actuando como respaldo.
+void display_set_frame_rate(int fps)
+{
+    if (fps < 0) fps = 0;
+    ANativeWindow *window = __atomic_load_n(&window_for_rate, __ATOMIC_ACQUIRE);
+    if (!window || fps == __atomic_load_n(&requested_rate, __ATOMIC_RELAXED)) return;
+    __atomic_store_n(&requested_rate, fps, __ATOMIC_RELAXED);
+    // La función vive en libnativewindow.so y es de API 31; se resuelve en tiempo de ejecución.
+    typedef int32_t (*set_rate_fn)(ANativeWindow *, float, int8_t);
+    static set_rate_fn set_rate;
+    if (!set_rate) {
+        void *lib = dlopen("libnativewindow.so", RTLD_NOW | RTLD_LOCAL);
+        if (lib) set_rate = (set_rate_fn)dlsym(lib, "ANativeWindow_setFrameRate");
+    }
+    int rc = set_rate ? set_rate(window, (float)fps,
+        ANATIVEWINDOW_FRAME_RATE_COMPATIBILITY_DEFAULT) : -1;
+    __android_log_print(ANDROID_LOG_INFO, "hades_frame", "window frame rate %d rc=%d", fps, rc);
+}
+
 static int peek(void)
 {
     if (!active && wndproc) {
@@ -135,6 +169,9 @@ static int peek(void)
         send(&screen, 6, 1, 0);    // WM_ACTIVATE
         send(&screen, 7, 0, 0);    // WM_SETFOCUS
     }
+    // Este shim no tiene cola de mensajes: el motor bombea con PeekMessageA en un bucle
+    // cerrado. Sin ceder el hilo, un núcleo queda al 100 %; 1 ms sobra para mensajes.
+    usleep(1000);
     return 0;
 }
 int has_window;

@@ -20,9 +20,16 @@ final class DriverStart {
         prepared = true;
         Starts start = Starts.begin(c);
         try {
+            // Un driver Vulkan personalizado puede usar TMPDIR para su caché de shaders en disco;
+            // apuntarlo a la caché privada de la app (si no, cae a /data/data/<pkg>/cache).
+            Os.setenv("TMPDIR", c.getCacheDir().getAbsolutePath(), true);
             Os.setenv("PORTHUB_STARTING", Starts.startingFile(c), true);
             Os.setenv("PORTHUB_DRIVER_USED", Starts.usedFile(c), true);
             Os.setenv("PORTHUB_DRIVER_STATUS", Starts.statusFile(c), true);
+            // Hades instalado con paquetes BC3: ocultar BC7 aunque el driver lo anuncie (algunos lo emulan).
+            if ("on".equals(dev.porthub.bridge.BridgeProvider.property(c, "bc3"))) {
+                Os.setenv("PORTHUB_HADES_BC3", "1", true);
+            }
             if (start.driverDir != null) {
                 Os.setenv("PORTHUB_DRIVER_DIR", start.driverDir + "/", true);
                 Os.setenv("PORTHUB_DRIVER_LIB", start.driverLibrary, true);

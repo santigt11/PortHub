@@ -101,10 +101,13 @@ bx_import_t hades_launch[] = {
     {0}
 };
 
+void hades_register_pe(const char *path, const void *base, size_t size);
+
 int launch(pe_image_t *img)
 {
     pe_image_t exe = {0};
     if (pe_load("Hades.exe", &exe) || !exe.entry_rva || exe.tls_rva) return 8;
+    hades_register_pe("Hades.exe", exe.base, exe.size);
     engine = img;
     if (audio_ready()) {
         args[4] = "/UseSound=true";

@@ -8,12 +8,16 @@
 static pe_image_t video;
 static int loaded;
 
+void hades_register_pe(const char *path, const void *base, size_t size);
+
 void *video_export(bx_import_t *im)
 {
     if (!strcasecmp(im->dll, "bink2w64.dll") && !access("bink2w64.dll", R_OK)) {
         if (!loaded) {
             if (pe_load("bink2w64.dll", &video) || video.tls_rva || !video.export_rva)
                 _Exit(15);
+            // Bink también es código x64 invitado: registrarlo para que DynaCache guarde su JIT.
+            hades_register_pe("bink2w64.dll", video.base, video.size);
             loaded = 1;
         }
         void *fn = pe_export(&video, im->name);

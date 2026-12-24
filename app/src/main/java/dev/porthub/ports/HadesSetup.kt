@@ -46,8 +46,14 @@ object HadesSetup {
     private const val VULKAN_1_1 = 0x00401000
     /** AdrenoTools hook libraries PortHub ships; added to the runner APK so it can load a driver the player chose. */
     internal val DRIVER_HOOKS = listOf("libhook_impl.so", "libmain_hook.so")
-    /** `porthub.properties` that turns on the bridge's driver/touch support and names the PortHub that built the app. */
-    internal fun driverProperties(hostProperties: String) = "drivers=on\ntouch=on\n" + hostProperties
+    /**
+     * `porthub.properties` that turns on the bridge's driver/touch support and names the PortHub that built the app.
+     * With [bc3] the runner hides BC7 from the engine: Hades was installed with BC3 texture packages and some
+     * drivers expose BC7 only through emulation (or not at all), which would make the engine look for missing
+     * Packages/720p textures.
+     */
+    internal fun driverProperties(hostProperties: String, bc3: Boolean = false) =
+        "drivers=on\ntouch=on\n" + (if (bc3) "bc3=on\n" else "") + hostProperties
     internal fun incompatibility(sdk: Int, arm64: Boolean, vulkan11: Boolean, pages: Long): String? = when {
         sdk < 31 -> "Hades needs Android 12 or later to restore its Vulkan surface after leaving the game."
         !arm64 -> "Hades needs a 64-bit ARM Android device."
@@ -137,7 +143,10 @@ object HadesSetup {
             check(file.isFile) { "This PortHub build doesn't include $name (needed to load graphics drivers)" }
             "lib/arm64-v8a/$name" to file
         }
-        val properties = driverProperties(builder.hostPropertiesText()).toByteArray(Charsets.UTF_8)
+        val properties = driverProperties(
+            builder.hostPropertiesText(),
+            recipe.data.include.any { it.contains("Content/Win/Packages/BC3/") },
+        ).toByteArray(Charsets.UTF_8)
         val index = File.createTempFile("hades", ".bin", ctx.cacheDir)
         val host = File.createTempFile("host", ".txt", ctx.cacheDir)
         try {

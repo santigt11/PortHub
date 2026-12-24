@@ -54,6 +54,10 @@ class HadesPlanTest {
         assertTrue(recipe.touch)
         assertEquals(HadesSetup.PACKAGE, recipe.bridgePackage)
         assertEquals("drivers=on\ntouch=on\nhost=dev.porthub\nhostCert=abc\n", HadesSetup.driverProperties("host=dev.porthub\nhostCert=abc\n"))
+        // Hades con paquetes BC3: el runner debe ocultar BC7 para que el motor no busque Packages/720p.
+        assertEquals("drivers=on\ntouch=on\nbc3=on\nhost=dev.porthub\nhostCert=abc\n", HadesSetup.driverProperties("host=dev.porthub\nhostCert=abc\n", bc3 = true))
+        val fitted = HadesSetup.fitted(recipe, bc7 = false)
+        assertTrue(fitted.data.include.any { it.contains("Content/Win/Packages/BC3/") })
         val noHades = recipe.copy(hadesAudio = null, embed = null)
         assertFalse(noHades.drivers)
         assertNull(noHades.bridgePackage)
