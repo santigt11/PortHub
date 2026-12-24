@@ -12,6 +12,8 @@
 #include <sys/mman.h>
 #include <sys/stat.h>
 #include <sys/random.h>
+#include <sys/system_properties.h>
+#include <android/log.h>
 #include "shim.h"
 
 static char g_root[512] = "/data/local/tmp/m1/game";
@@ -313,6 +315,34 @@ static u64 std_handle(int fd) { if (!std_h[fd]) { std_h[fd] = h_new(H_FILE); h_g
 W(GetStdHandle)(u64 n) { int k = (int)(int32_t)n; return k == -10 ? std_handle(0) : k == -11 ? std_handle(1) : k == -12 ? std_handle(2) : INVALID_HANDLE; }
 W(SetStdHandle)(u64 n, u64 h) { return 1; }
 static void errno_to_last(void) { set_last_error(errno == ENOENT ? ERROR_FILE_NOT_FOUND : errno == ENOTDIR ? ERROR_PATH_NOT_FOUND : errno == EEXIST ? 80 : errno == EACCES ? 5 : 31); }
+static int hfd(u64 h) { hobj_t* o = h_get(h); return o && o->type == H_FILE ? o->fd : -1; }
+// Diagnostico de I/O de Hades (solo medicion y prefetch experimental; apagado por defecto):
+// debug.porthub.hades.io=1 registra lecturas lentas/grandes; debug.porthub.hades.prefetch=N
+// (1=willneed al abrir .pkg, 3=ademas readahead en lecturas grandes, 4=ademas madvise en mapas).
+static int io_diag_on(void)
+{
+    static int on = -1;
+    if (on < 0) { char v[PROP_VALUE_MAX]; on = __system_property_get("debug.porthub.hades.io", v) > 0 && v[0] == '1'; }
+    return on;
+}
+static int io_prefetch_mode(void)
+{
+    static int mode = -1;
+    if (mode < 0) { char v[PROP_VALUE_MAX]; mode = __system_property_get("debug.porthub.hades.prefetch", v) > 0 ? atoi(v) : 0; }
+    return mode;
+}
+static long long io_mono_ns(void) { struct timespec t; clock_gettime(CLOCK_MONOTONIC, &t); return (long long)t.tv_sec * 1000000000LL + t.tv_nsec; }
+static void io_fd_desc(int fd, char* buf, size_t cap)
+{
+    char linkp[64];
+    snprintf(linkp, sizeof linkp, "/proc/self/fd/%d", fd);
+    ssize_t r = readlink(linkp, buf, cap - 1);
+    if (r < 0) { snprintf(buf, cap, "fd=%d", fd); return; }
+    buf[r] = 0;
+    const char* tail = strstr(buf, "/Content/");
+    if (tail) { memmove(buf, tail + 1, strlen(tail)); }
+}
+
 W(CreateFileW)(u64 name, u64 access, u64 share, u64 sa, u64 disp, u64 flags, u64 tmpl)
 {
     char* p = map_path((WCHAR16*)name);
@@ -324,15 +354,35 @@ W(CreateFileW)(u64 name, u64 access, u64 share, u64 sa, u64 disp, u64 flags, u64
     int fd = isdir ? open(p, O_RDONLY | O_DIRECTORY) : open(p, of | O_CLOEXEC, 0644);
     if (fd < 0) { errno_to_last(); fprintf(stderr, "[shim] CreateFileW %s failed (%s)\n", p, strerror(errno)); free(p); return INVALID_HANDLE; }
     fprintf(stderr, "[shim] CreateFileW %s -> fd %d\n", p, fd);
+    if (io_prefetch_mode() >= 1 && strstr(p, ".pkg")) {
+        struct stat pst;
+        if (fstat(fd, &pst) == 0 && pst.st_size >= (4 << 20)) {
+            posix_fadvise(fd, 0, 0, POSIX_FADV_WILLNEED);
+            if (io_prefetch_mode() >= 3) posix_fadvise(fd, 0, 0, POSIX_FADV_SEQUENTIAL);
+        }
+    }
     free(p);
     u64 h = h_new(H_FILE); h_get(h)->fd = fd;
     set_last_error(((u32)disp == 2 || (u32)disp == 4) && 0 ? ERROR_ALREADY_EXISTS : 0);
     return h;
 }
-static int hfd(u64 h) { hobj_t* o = h_get(h); return o && o->type == H_FILE ? o->fd : -1; }
 W(ReadFile)(u64 h, u64 buf, u64 n, u64 got, u64 ov)
 {
-    ssize_t r = read(hfd(h), (void*)buf, (u32)n);
+    int fd = hfd(h);
+    long long t0 = io_diag_on() ? io_mono_ns() : 0;
+    ssize_t r = read(fd, (void*)buf, (u32)n);
+    if (io_diag_on()) {
+        double ms = (io_mono_ns() - t0) / 1e6;
+        if (ms >= 5.0 || n >= (2u << 20)) {
+            char desc[256]; io_fd_desc(fd, desc, sizeof desc);
+            long long off = (long long)lseek(fd, 0, SEEK_CUR) - (r > 0 ? r : 0);
+            __android_log_print(ANDROID_LOG_INFO, "hades_io", "READ %s off=%lld n=%u r=%zd %.2fms", desc, off, (u32)n, r, ms);
+        }
+    }
+    if (io_prefetch_mode() >= 3 && r > 0 && n >= (1u << 20)) {
+        off_t cur = lseek(fd, 0, SEEK_CUR);
+        if (cur >= 0) posix_fadvise(fd, cur, 16 << 20, POSIX_FADV_WILLNEED);
+    }
     if (got) *(u32*)got = r < 0 ? 0 : (u32)r;
     if (r < 0) { errno_to_last(); return 0; }
     return 1;
@@ -463,6 +513,11 @@ W(MapViewOfFile)(u64 hm, u64 access, u64 offhi, u64 offlo, u64 n)
     int fl = (access & 1) ? MAP_PRIVATE : MAP_SHARED;   // FILE_MAP_COPY
     void* p = o->fd >= 0 ? mmap(NULL, n, prot, fl, o->fd, off) : mmap(NULL, n, PROT_READ | PROT_WRITE, MAP_SHARED | MAP_ANONYMOUS, -1, 0);
     if (p == MAP_FAILED) { set_last_error(8); return 0; }
+    if (io_diag_on() && n >= (1u << 20)) {
+        char desc[256]; io_fd_desc(o->fd, desc, sizeof desc);
+        __android_log_print(ANDROID_LOG_INFO, "hades_io", "MAP %s off=%llu n=%llu", desc, (unsigned long long)off, (unsigned long long)n);
+    }
+    if (io_prefetch_mode() >= 4) madvise(p, n, MADV_WILLNEED);
     for (int i = 0; i < 256; i++) if (!views[i].p) { views[i].p = p; views[i].n = n; break; }
     return (u64)p;
 }
