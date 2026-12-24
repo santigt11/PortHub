@@ -1,6 +1,7 @@
 // Resolve only signatures supported by the integer/pointer Box64 bridge.
 // The guest loader also queries optional commands, which must remain NULL
 // when the driver doesn't expose them.
+#define _GNU_SOURCE
 #include "shim.h"
 #include "wsi.h"
 #include <unistd.h>
@@ -11,6 +12,7 @@
 #include <android/log.h>
 #include <dirent.h>
 #include <string.h>
+#include <sched.h>
 
 #define CACHE_LOG(...) __android_log_print(ANDROID_LOG_INFO, "hades_cache", __VA_ARGS__)
 #define FRAME_LOG(...) __android_log_print(ANDROID_LOG_INFO, "hades_frame", __VA_ARGS__)
@@ -974,9 +976,25 @@ static VkResult present(VkQueue q, const VkPresentInfoKHR *info)
         interval_slow = 0; interval_max_dt = interval_max_gap = interval_max_copy = interval_max_present = 0;
         interval_max_sleep = interval_max_pipe = 0;
     }
-    if (frames == 0)
+    if (frames == 0) {
+        // Experimento de afinidad (apagado por defecto): debug.porthub.hades.affinity=<mascara hex>
+        // fija SOLO este hilo (el que presenta) a esos núcleos. Vigilar temperatura: no usar prime
+        // de forma sostenida si sube el calor; revertir quitando la propiedad y relanzando.
+        static int affinity_done;
+        if (!affinity_done) {
+            affinity_done = 1;
+            char v[PROP_VALUE_MAX];
+            if (__system_property_get("debug.porthub.hades.affinity", v) > 0 && v[0]) {
+                unsigned long mask = strtoul(v, NULL, 16);
+                cpu_set_t set; CPU_ZERO(&set);
+                for (int i = 0; i < CPU_SETSIZE; i++) if (mask & (1UL << i)) CPU_SET(i, &set);
+                int rc = sched_setaffinity(0, sizeof set, &set);
+                FRAME_LOG("affinity mask=%lx rc=%d", mask, rc);
+            }
+        }
         FRAME_LOG("START fps=%d lim=%d swap_copy=%d real=%u", hades_fps_choice_now(), limit,
                   chain.swap && chain.real_count > GUEST_IMAGES, chain.real_count);
+    }
     last_pipes = pipes_now;
     last_entry = t_entry;
     last_exit = t_exit;
