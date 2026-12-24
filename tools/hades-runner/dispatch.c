@@ -31,14 +31,15 @@ void display_set_frame_rate(int fps);
 static pthread_mutex_t frame_lock = PTHREAD_MUTEX_INITIALIZER;
 static pthread_cond_t frame_ready = PTHREAD_COND_INITIALIZER;
 static int paused;
-static int save_requested, save_complete;
+static int save_requested, save_complete, pause_save_requested;
 static void flush_caches(void);
 void render_pause(int pause)
 {
     pthread_mutex_lock(&frame_lock);
     paused = pause;
-    // Al pausar (Home, salir) el hilo del motor guarda las cachés antes de quedar detenido.
-    if (pause) save_requested = 1;
+    // Al pausar (Home, menú rápido) solo se guardan los pipelines (~11 ms medidos): serializar el
+    // DynaCache entero aquí bloqueaba la reanudación ~300 ms. El guardado completo queda para la salida.
+    if (pause) pause_save_requested = 1;
     pthread_cond_broadcast(&frame_ready);
     pthread_mutex_unlock(&frame_lock);
 }
@@ -619,6 +620,13 @@ static VkResult acquire(VkDevice d, VkSwapchainKHR swap, u64 delay,
             pthread_mutex_lock(&frame_lock);
             save_complete = 1;
             pthread_cond_broadcast(&frame_ready);
+            continue;
+        }
+        if (pause_save_requested) {
+            pause_save_requested = 0;
+            pthread_mutex_unlock(&frame_lock);
+            save_cache(0);
+            pthread_mutex_lock(&frame_lock);
             continue;
         }
         if (paused) {
