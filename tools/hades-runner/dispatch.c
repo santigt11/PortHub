@@ -419,7 +419,9 @@ static VkResult make_swap(VkDevice d, const VkSwapchainCreateInfoKHR *ci, const 
     VkSwapchainCreateInfoKHR local = *ci;
     local.imageFormat = VK_FORMAT_R8G8B8A8_UNORM;
     local.presentMode = VK_PRESENT_MODE_FIFO_KHR;
-    local.minImageCount = imitate("debug.porthub.hades.images", ci->minImageCount);
+    // Con 4 imágenes el vkAcquireNextImageKHR de RADV espera ~8,5 ms por frame (tirones); con 6, ~0,1 ms.
+    // El defecto pide al menos 6; la propiedad debug.porthub.hades.images sigue mandando si está puesta.
+    local.minImageCount = imitate("debug.porthub.hades.images", ci->minImageCount > 6 ? ci->minImageCount : 6);
     fprintf(stderr, "[hades] swap format %u, transform %u alpha %u\n", ci->imageFormat, ci->preTransform, ci->compositeAlpha);
     local.compositeAlpha = VK_COMPOSITE_ALPHA_OPAQUE_BIT_KHR;
     VkSurfaceCapabilitiesKHR caps;
