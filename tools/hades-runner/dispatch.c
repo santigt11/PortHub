@@ -41,6 +41,8 @@ static int diag_enabled(void)
 static unsigned long long d_submit_n, d_submit_ns, d_fence_n, d_fence_ns;
 static unsigned long long d_pipe_n, d_pipe_ns, d_create_n, d_create_ns, d_image_n, d_image_ns;
 static unsigned long long d_copyimg_n, d_copyimg_ns;
+// Histograma de tiempos de frame del intervalo (solo diagnóstico, en ms): <=16.7, <=20, <=25, <=33.3, <=50, <=100, >100.
+static unsigned long long diag_hist[7], diag_dt_sum, diag_gap_sum, diag_acq_sum, diag_frame_n;
 
 int hades_fps_choice_now(void);
 int hades_fps_limit_now(void);
@@ -810,11 +812,17 @@ static void diag_snapshot(void)
             strncat(top, piece, sizeof top - strlen(top) - 1);
         }
     }
-    DIAG_LOG("DIAG submit=%llu/%.1fms fence=%llu/%.1fms pipe=%llu/%.1fms create=%llu/%.1fms image=%llu/%.1fms copyimg=%llu/%.1fms majflt=%llu rssKB=%ld swapKB=%ld rchar=%llu readB=%llu wchar=%llu writeB=%llu threads:%s",
+    unsigned long long fn = diag_frame_n;
+    DIAG_LOG("DIAG submit=%llu/%.1fms fence=%llu/%.1fms pipe=%llu/%.1fms create=%llu/%.1fms image=%llu/%.1fms copyimg=%llu/%.1fms majflt=%llu rssKB=%ld swapKB=%ld rchar=%llu readB=%llu wchar=%llu writeB=%llu threads:%s frames=%llu avgdt=%.1f avgap=%.1f avgacq=%.1f hist=%llu/%llu/%llu/%llu/%llu/%llu/%llu",
              submit_n, submit_ns / 1e6, fence_n, fence_ns / 1e6, pipe_n, pipe_ns / 1e6,
              create_n, create_ns / 1e6, image_n, image_ns / 1e6, copyimg_n, copyimg_ns / 1e6,
              majflt >= prev_majflt ? majflt - prev_majflt : 0, rss_kb, swap_kb,
-             rchar - prev_rchar, readb - prev_readb, wchar - prev_wchar, writeb - prev_writeb, top);
+             rchar - prev_rchar, readb - prev_readb, wchar - prev_wchar, writeb - prev_writeb, top,
+             fn, fn ? diag_dt_sum / (double)fn / 1e6 : 0, fn ? diag_gap_sum / (double)fn / 1e6 : 0,
+             fn ? diag_acq_sum / (double)fn / 1e6 : 0,
+             diag_hist[0], diag_hist[1], diag_hist[2], diag_hist[3], diag_hist[4], diag_hist[5], diag_hist[6]);
+    diag_dt_sum = diag_gap_sum = diag_acq_sum = diag_frame_n = 0;
+    memset(diag_hist, 0, sizeof diag_hist);
     prev_majflt = majflt; prev_rchar = rchar; prev_readb = readb; prev_wchar = wchar; prev_writeb = writeb;
     memcpy(prev_threads, cur, sizeof cur);
     n_prev_threads = ncur;
@@ -925,6 +933,16 @@ static VkResult present(VkQueue q, const VkPresentInfoKHR *info)
     unsigned long long pipes_now = __atomic_load_n(&pipelines_made, __ATOMIC_RELAXED);
     unsigned long long pipe_ns = __atomic_exchange_n(&pipelines_call_ns, 0, __ATOMIC_RELAXED);
     unsigned pipes_delta = (unsigned)(pipes_now - last_pipes);
+    if (diag_enabled() && dt_ns > 0) {
+        static const long long hist_bounds[] = { 16700000LL, 20000000LL, 25000000LL, 33300000LL, 50000000LL, 100000000LL };
+        int bucket = 6;
+        for (int i = 0; i < 6; i++) if (dt_ns <= hist_bounds[i]) { bucket = i; break; }
+        diag_hist[bucket]++;
+        diag_dt_sum += (unsigned long long)dt_ns;
+        diag_gap_sum += (unsigned long long)gap_ns;
+        diag_acq_sum += (unsigned long long)last_acquire_ns;
+        diag_frame_n++;
+    }
     // El sleep normal del limitador de FPS (~16 ms a 60) no cuenta como tirón;
     // solo un frame que pierde el objetivo (dt >24 ms) o una fase anormalmente lenta.
     int slow = dt_ns > 24000000LL || gap_ns > 20000000LL || copy_ns > 5000000LL ||
