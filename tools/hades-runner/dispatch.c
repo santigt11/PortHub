@@ -9,9 +9,12 @@
 #include <stdlib.h>
 #include <sys/system_properties.h>
 #include <android/log.h>
+#include <dirent.h>
+#include <string.h>
 
 #define CACHE_LOG(...) __android_log_print(ANDROID_LOG_INFO, "hades_cache", __VA_ARGS__)
 #define FRAME_LOG(...) __android_log_print(ANDROID_LOG_INFO, "hades_frame", __VA_ARGS__)
+#define DIAG_LOG(...) __android_log_print(ANDROID_LOG_INFO, "hades_diag", __VA_ARGS__)
 // Box64: escribe en disco las traducciones JIT de los módulos guest (dynacache.c).
 extern void SerializeAllMapping(void);
 static long long mono_ns(void)
@@ -22,6 +25,22 @@ static long long mono_ns(void)
 }
 static long long last_acquire_ns, last_copy_fence_ns, last_copy_submit_ns;
 static unsigned long long pipelines_call_ns;
+
+// Diagnóstico detallado (solo medicion, sin efecto funcional): se activa con
+// "adb shell setprop debug.porthub.hades.diag 1" y vuelca cada SUMMARY un resumen
+// hades_diag con contadores de llamadas Vulkan costosas y foto de hilos/proceso.
+static int diag_enabled(void)
+{
+    static int on = -1;
+    if (on < 0) {
+        char v[PROP_VALUE_MAX];
+        on = __system_property_get("debug.porthub.hades.diag", v) > 0 && v[0] == '1';
+    }
+    return on;
+}
+static unsigned long long d_submit_n, d_submit_ns, d_fence_n, d_fence_ns;
+static unsigned long long d_pipe_n, d_pipe_ns, d_create_n, d_create_ns, d_image_n, d_image_ns;
+static unsigned long long d_copyimg_n, d_copyimg_ns;
 
 int hades_fps_choice_now(void);
 int hades_fps_limit_now(void);
@@ -294,7 +313,14 @@ static VkResult create_report(VkInstance instance, const VkDebugReportCallbackCr
     X(Semaphore) X(ShaderModule)
 #define OBJECT(type) \
 static VkResult make_##type(VkDevice d, const Vk##type##CreateInfo *ci, const void *a, Vk##type *out) \
-{ (void)a; return vkCreate##type(d, ci, NULL, out); } \
+{ (void)a; \
+  if (diag_enabled()) { long long t = mono_ns(); VkResult r = vkCreate##type(d, ci, NULL, out); \
+      unsigned long long el = (unsigned long long)(mono_ns() - t); \
+      __atomic_add_fetch(&d_create_n, 1, __ATOMIC_RELAXED); \
+      __atomic_add_fetch(&d_create_ns, el, __ATOMIC_RELAXED); \
+      if (!strcmp(#type, "Image")) { __atomic_add_fetch(&d_image_n, 1, __ATOMIC_RELAXED); __atomic_add_fetch(&d_image_ns, el, __ATOMIC_RELAXED); } \
+      return r; } \
+  return vkCreate##type(d, ci, NULL, out); } \
 static void drop_##type(VkDevice d, Vk##type obj, const void *a) \
 { (void)a; vkDestroy##type(d, obj, NULL); }
 OBJECTS(OBJECT)
@@ -565,6 +591,10 @@ static VkResult pipelines(VkDevice d, VkPipelineCache cache, u32 n,
     long long t = mono_ns();
     VkResult r = vkCreateGraphicsPipelines(d, cache, n, infos, NULL, out);
     long long elapsed = mono_ns() - t;
+    if (diag_enabled()) {
+        __atomic_add_fetch(&d_pipe_n, n, __ATOMIC_RELAXED);
+        __atomic_add_fetch(&d_pipe_ns, (unsigned long long)elapsed, __ATOMIC_RELAXED);
+    }
     if (r == VK_SUCCESS && cache && cache == warm_cache && n) {
         __atomic_add_fetch(&pipelines_made, n, __ATOMIC_RELAXED);
         __atomic_add_fetch(&pipelines_call_ns, (unsigned long long)elapsed, __ATOMIC_RELAXED);
@@ -577,7 +607,12 @@ static VkResult wait_fences(VkDevice d, u32 n, const VkFence *fences, VkBool32 a
 {
     long long t = mono_ns();
     VkResult r = vkWaitForFences(d, n, fences, all, timeout);
-    long long ms = (mono_ns() - t) / 1000000LL;
+    long long el = mono_ns() - t;
+    if (diag_enabled()) {
+        __atomic_add_fetch(&d_fence_n, n, __ATOMIC_RELAXED);
+        __atomic_add_fetch(&d_fence_ns, (unsigned long long)el, __ATOMIC_RELAXED);
+    }
+    long long ms = el / 1000000LL;
     if (ms >= 5) FRAME_LOG("slow engine vkWaitForFences %lld ms n=%u timeout=%llu ret=%d",
                            ms, n, (unsigned long long)timeout, r);
     return r;
@@ -586,7 +621,12 @@ static VkResult queue_submit(VkQueue q, u32 n, const VkSubmitInfo *submits, VkFe
 {
     long long t = mono_ns();
     VkResult r = vkQueueSubmit(q, n, submits, fence);
-    long long ms = (mono_ns() - t) / 1000000LL;
+    long long el = mono_ns() - t;
+    if (diag_enabled()) {
+        __atomic_add_fetch(&d_submit_n, 1, __ATOMIC_RELAXED);
+        __atomic_add_fetch(&d_submit_ns, (unsigned long long)el, __ATOMIC_RELAXED);
+    }
+    long long ms = el / 1000000LL;
     if (ms >= 5) FRAME_LOG("slow engine vkQueueSubmit %lld ms n=%u ret=%d", ms, n, r);
     return r;
 }
@@ -656,6 +696,143 @@ static void draw(VkCommandBuffer c, u32 n, u32 instances, u32 first, int offset,
     vkCmdDrawIndexed(c, n, instances, first, offset, first_instance);
 }
 void input_frame(void);
+// Foto de proceso/hilos para hades_diag: CPU por hilo (ticks), RSS/swap, fallos de pagina e I/O.
+struct thread_prev { int tid; unsigned long long ticks; char comm[24]; };
+static struct thread_prev prev_threads[96];
+static int n_prev_threads;
+static unsigned long long prev_majflt, prev_rchar, prev_readb, prev_wchar, prev_writeb;
+static void diag_snapshot(void)
+{
+    unsigned long long submit_n = __atomic_exchange_n(&d_submit_n, 0, __ATOMIC_RELAXED);
+    unsigned long long submit_ns = __atomic_exchange_n(&d_submit_ns, 0, __ATOMIC_RELAXED);
+    unsigned long long fence_n = __atomic_exchange_n(&d_fence_n, 0, __ATOMIC_RELAXED);
+    unsigned long long fence_ns = __atomic_exchange_n(&d_fence_ns, 0, __ATOMIC_RELAXED);
+    unsigned long long pipe_n = __atomic_exchange_n(&d_pipe_n, 0, __ATOMIC_RELAXED);
+    unsigned long long pipe_ns = __atomic_exchange_n(&d_pipe_ns, 0, __ATOMIC_RELAXED);
+    unsigned long long create_n = __atomic_exchange_n(&d_create_n, 0, __ATOMIC_RELAXED);
+    unsigned long long create_ns = __atomic_exchange_n(&d_create_ns, 0, __ATOMIC_RELAXED);
+    unsigned long long image_n = __atomic_exchange_n(&d_image_n, 0, __ATOMIC_RELAXED);
+    unsigned long long image_ns = __atomic_exchange_n(&d_image_ns, 0, __ATOMIC_RELAXED);
+    unsigned long long copyimg_n = __atomic_exchange_n(&d_copyimg_n, 0, __ATOMIC_RELAXED);
+    unsigned long long copyimg_ns = __atomic_exchange_n(&d_copyimg_ns, 0, __ATOMIC_RELAXED);
+    struct thread_prev cur[96]; int ncur = 0;
+    unsigned long long majflt = 0;
+    char path[128], buf[4096];
+    snprintf(path, sizeof path, "/proc/self/stat");
+    FILE *f = fopen(path, "r");
+    if (f && fgets(buf, sizeof buf, f)) {
+        char *rp = strrchr(buf, ')');
+        if (rp) {
+            char *save = NULL, *tok = strtok_r(rp + 2, " ", &save);
+            int idx = 0;
+            while (tok && idx < 13) {
+                if (idx == 9) majflt = strtoull(tok, NULL, 10);
+                tok = strtok_r(NULL, " ", &save);
+                idx++;
+            }
+        }
+    }
+    if (f) fclose(f);
+    snprintf(path, sizeof path, "/proc/self/task");
+    DIR *dir = opendir(path);
+    if (dir) {
+        struct dirent *de;
+        while ((de = readdir(dir)) && ncur < 96) {
+            if (de->d_name[0] < '0' || de->d_name[0] > '9') continue;
+            char p2[160];
+            snprintf(p2, sizeof p2, "/proc/self/task/%s/stat", de->d_name);
+            FILE *tf = fopen(p2, "r");
+            if (!tf) continue;
+            char tb[1024];
+            unsigned long long ticks = 0;
+            if (fgets(tb, sizeof tb, tf)) {
+                char *lp = strchr(tb, '('), *rp = strrchr(tb, ')');
+                if (lp && rp && rp > lp) {
+                    size_t cl = (size_t)(rp - lp - 1);
+                    if (cl >= sizeof cur[ncur].comm) cl = sizeof cur[ncur].comm - 1;
+                    memcpy(cur[ncur].comm, lp + 1, cl); cur[ncur].comm[cl] = 0;
+                    char *save = NULL, *tok = strtok_r(rp + 2, " ", &save);
+                    int idx = 0;
+                    while (tok && idx < 13) {
+                        if (idx == 11 || idx == 12) ticks += strtoull(tok, NULL, 10);
+                        tok = strtok_r(NULL, " ", &save);
+                        idx++;
+                    }
+                    cur[ncur].tid = atoi(de->d_name);
+                    cur[ncur].ticks = ticks;
+                    ncur++;
+                }
+            }
+            fclose(tf);
+        }
+        closedir(dir);
+    }
+    long rss_kb = 0, swap_kb = 0;
+    f = fopen("/proc/self/status", "r");
+    if (f) {
+        while (fgets(buf, sizeof buf, f)) {
+            long v;
+            if (sscanf(buf, "VmRSS: %ld", &v) == 1) rss_kb = v;
+            if (sscanf(buf, "VmSwap: %ld", &v) == 1) swap_kb = v;
+        }
+        fclose(f);
+    }
+    unsigned long long rchar = 0, readb = 0, wchar = 0, writeb = 0;
+    f = fopen("/proc/self/io", "r");
+    if (f) {
+        unsigned long long v;
+        while (fgets(buf, sizeof buf, f)) {
+            if (sscanf(buf, "rchar: %llu", &v) == 1) rchar = v;
+            else if (sscanf(buf, "read_bytes: %llu", &v) == 1) readb = v;
+            else if (sscanf(buf, "wchar: %llu", &v) == 1) wchar = v;
+            else if (sscanf(buf, "write_bytes: %llu", &v) == 1) writeb = v;
+        }
+        fclose(f);
+    }
+    // Top 4 hilos por CPU (ticks, 100 Hz) desde la foto anterior.
+    char top[256] = "";
+    for (int slot = 0; slot < 4; slot++) {
+        int best = -1; unsigned long long bestd = 0;
+        for (int i = 0; i < ncur; i++) {
+            unsigned long long prev = 0;
+            for (int j = 0; j < n_prev_threads; j++)
+                if (prev_threads[j].tid == cur[i].tid) { prev = prev_threads[j].ticks; break; }
+            unsigned long long delta = cur[i].ticks >= prev ? cur[i].ticks - prev : 0;
+            if (delta > bestd) {
+                // evitar repetir el mismo tid ya elegido en slots anteriores
+                char needle[32]; snprintf(needle, sizeof needle, " %d(", cur[i].tid);
+                if (!strstr(top, needle)) { best = i; bestd = delta; }
+            }
+        }
+        if (best >= 0 && bestd > 0) {
+            char piece[64];
+            snprintf(piece, sizeof piece, " %d(%s)=%llu", cur[best].tid, cur[best].comm, bestd);
+            strncat(top, piece, sizeof top - strlen(top) - 1);
+        }
+    }
+    DIAG_LOG("DIAG submit=%llu/%.1fms fence=%llu/%.1fms pipe=%llu/%.1fms create=%llu/%.1fms image=%llu/%.1fms copyimg=%llu/%.1fms majflt=%llu rssKB=%ld swapKB=%ld rchar=%llu readB=%llu wchar=%llu writeB=%llu threads:%s",
+             submit_n, submit_ns / 1e6, fence_n, fence_ns / 1e6, pipe_n, pipe_ns / 1e6,
+             create_n, create_ns / 1e6, image_n, image_ns / 1e6, copyimg_n, copyimg_ns / 1e6,
+             majflt >= prev_majflt ? majflt - prev_majflt : 0, rss_kb, swap_kb,
+             rchar - prev_rchar, readb - prev_readb, wchar - prev_wchar, writeb - prev_writeb, top);
+    prev_majflt = majflt; prev_rchar = rchar; prev_readb = readb; prev_wchar = wchar; prev_writeb = writeb;
+    memcpy(prev_threads, cur, sizeof cur);
+    n_prev_threads = ncur;
+}
+
+static void copy_to_image(VkCommandBuffer cmd, VkBuffer src, VkImage dst, VkImageLayout layout,
+                          u32 regionCount, const VkBufferImageCopy *regions)
+{
+    if (diag_enabled()) {
+        long long t = mono_ns();
+        vkCmdCopyBufferToImage(cmd, src, dst, layout, regionCount, regions);
+        __atomic_add_fetch(&d_copyimg_n, regionCount, __ATOMIC_RELAXED);
+        __atomic_add_fetch(&d_copyimg_ns, (unsigned long long)(mono_ns() - t), __ATOMIC_RELAXED);
+        return;
+    }
+    vkCmdCopyBufferToImage(cmd, src, dst, layout, regionCount, regions);
+}
+
 static VkResult present(VkQueue q, const VkPresentInfoKHR *info)
 {
     static unsigned frames;
@@ -775,6 +952,7 @@ static VkResult present(VkQueue q, const VkPresentInfoKHR *info)
                   interval_max_copy / 1e6, interval_max_present / 1e6, interval_max_sleep / 1e6,
                   interval_max_pipe / 1e6);
     if (frames && frames % 300 == 0) {
+        if (diag_enabled()) diag_snapshot();
         interval_slow = 0; interval_max_dt = interval_max_gap = interval_max_copy = interval_max_present = 0;
         interval_max_sleep = interval_max_pipe = 0;
     }
@@ -855,7 +1033,7 @@ static struct { bx_import_t im; void *bridge; } commands[] = {
     DIRECT(vkBindBufferMemory), DIRECT(vkBindImageMemory), DIRECT(vkMapMemory), DIRECT(vkUnmapMemory),
     DIRECT(vkFlushMappedMemoryRanges), DIRECT(vkInvalidateMappedMemoryRanges),
     DIRECT(vkCmdPipelineBarrier), DIRECT(vkCmdClearColorImage), DIRECT(vkCmdClearDepthStencilImage),
-    DIRECT(vkCmdCopyBuffer), DIRECT(vkCmdCopyBufferToImage), DIRECT(vkCmdCopyImageToBuffer),
+    DIRECT(vkCmdCopyBuffer), ENTRY(vkCmdCopyBufferToImage, copy_to_image), DIRECT(vkCmdCopyImageToBuffer),
     DIRECT(vkCmdCopyImage), DIRECT(vkCmdBlitImage), DIRECT(vkCmdFillBuffer), DIRECT(vkCmdUpdateBuffer),
     DIRECT(vkCmdBeginRenderPass), DIRECT(vkCmdEndRenderPass), DIRECT(vkCmdBindPipeline),
     DIRECT(vkCmdBindDescriptorSets), DIRECT(vkCmdSetViewport), DIRECT(vkCmdSetScissor),
