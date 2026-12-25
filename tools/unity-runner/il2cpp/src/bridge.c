@@ -706,6 +706,8 @@ typedef struct icall {
     int vsync;      // QualitySettings.set_vSyncCount: el límite de FPS de PortHub lo sustituye (vSyncCount 0 + targetFrameRate)
     int setfps;     // Application.set_targetFrameRate: idem
     int setres;     // Screen.SetResolution: tras aplicarla, reaplica el límite de FPS
+    int projdiag;   // diagnóstico: vuelca la matriz devuelta por getters de Camera (projdiag=1 en il2cpp.properties)
+    int projlog;
 } icall_t;
 
 // Límite de FPS configurado en PortHub (Game settings -> fps, llega como PORTHUB_FPS) o en il2cpp.properties (fps=).
@@ -1322,6 +1324,18 @@ static void icall_handler(void* emu, void* data)
     if (TRACE_IC(ic)) LOG("  native %p x0 %llx x1 %llx x2 %llx x3 %llx", ic->fn, (unsigned long long)x[0], (unsigned long long)x[1], (unsigned long long)x[2], (unsigned long long)x[3]);
     ncall_roomy(ic->name, ic->fn, x, v, stk, ns, ret);
     icall_top = fr.prev;
+    if (ic->projdiag && ic->projlog < 80)
+    {
+        // _Injected: la matriz sale en el argumento out (x[1]); si no, en el buffer sret del guest (rcx=g[1]).
+        float* mp = strstr(ic->name, "_Injected") ? (float*)(uintptr_t)x[1] : (float*)(uintptr_t)g[1];
+        if (mp && (u64)mp > 0x10000 && (u64)mp < 0x0000800000000000ULL)
+        {
+            ic->projlog++;
+            LOG("projdiag %s self=%llx arg1=%llx row0=[%g %g %g %g] row1=[%g %g %g %g] row2=[%g %g %g %g]",
+                ic->name, (unsigned long long)x[0], (unsigned long long)x[1],
+                mp[0], mp[1], mp[2], mp[3], mp[4], mp[5], mp[6], mp[7], mp[8], mp[9], mp[10], mp[11]);
+        }
+    }
     if (fps > 0)
     {
         if (ic->vsync) fps_set(fps, n_set_fps);
@@ -1638,6 +1652,8 @@ EXPORT void il2cpp_add_internal_call(const char* name, void* fn)
     else if (name_is(name, "UnityEngine.Rendering.CommandBuffer::GetTemporaryRTWithDescriptor_Injected")) ic->rtfmt = 4;
     else if (name_is(name, "UnityEngine.RenderTexture::set_graphicsFormat")) ic->rtfmt = 5;
     else if (name_is(name, "UnityEngine.Experimental.Rendering.GraphicsFormatUtility::GetGraphicsFormat_Native_RenderTextureFormat")) ic->rtfmt = 6;
+    // Diagnóstico de orientación: matrices de Camera (proyección/vista) para ver signos sin rebuilds.
+    if (loader_cfg("projdiag") && (strstr(name, "Camera::get_projectionMatrix") || strstr(name, "Camera::get_worldToCameraMatrix") || strstr(name, "Camera::get_cameraToWorldMatrix") || strstr(name, "Camera::get_nonJitteredProjectionMatrix"))) ic->projdiag = 1;
     void* br = bx_bridge_cb(icall_handler, ic, ic->name);
     pthread_mutex_lock(&icall_lock); n_icalls++; pthread_mutex_unlock(&icall_lock);
     fwd(I_il2cpp_add_internal_call, (u64)name, (u64)br, 0, 0, 0, 0, 0, 0);
