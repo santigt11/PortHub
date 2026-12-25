@@ -28,7 +28,13 @@ except Exception as e:
     sys.exit("Falta PIL en el host: %s" % e)
 
 HADES_PKG = os.environ.get("HADES_PKG", "dev.porthub.hades")
-HADES_ACTIVITY = os.environ.get("HADES_ACTIVITY", "dev.porthub.hadesprobe/.GameActivity")
+if "HADES_ACTIVITY" in os.environ:
+    HADES_ACTIVITY = os.environ["HADES_ACTIVITY"]
+elif HADES_PKG == "dev.porthub.hadesprobe":
+    HADES_ACTIVITY = "dev.porthub.hadesprobe/.GameActivity"
+else:
+    # El runner del juego no exporta GameActivity; entra por SetupActivity (LAUNCHER).
+    HADES_ACTIVITY = "%s/dev.porthub.hadesprobe.SetupActivity" % HADES_PKG
 REMOTE_DIR = "/data/local/tmp/hades_perf"
 DRIVER_NAMES = {
     "fb3e499f9f15ace690423a983f07cb40d7288384895f64a286ba75aed141f216": "RADV 1fb017b",
@@ -170,7 +176,17 @@ def close_hades(dev, clean=True):
     if clean:
         # Home dispara onPause: el runner pide al hilo del motor guardar cachés.
         dev.sh("input keyevent KEYCODE_HOME; sleep 2")
+        # Esperar a que Hades deje de ser la actividad en primer plano antes de parar el proceso;
+        # un force-stop en primer plano deja el driver personalizado marcado como fallido.
+        for _ in range(10):
+            top = dev.sh("dumpsys activity activities 2>/dev/null | grep -m1 topResumedActivity")
+            if HADES_PKG not in top:
+                break
+            time.sleep(1)
     dev.sh("am force-stop %s; sleep 1" % HADES_PKG)
+    if HADES_PKG == "dev.porthub.hadesprobe":
+        # El probe es debuggable: quitar el bloqueo del driver que deja un cierre no limpio.
+        dev.sh('run-as %s rm -f files/porthub_driver_failed files/porthub_starting files/porthub_driver_status 2>/dev/null' % HADES_PKG)
 
 def scene_stats(png_bytes):
     """Métricas de pantalla: barra roja, logo blanco del título y brillo central."""

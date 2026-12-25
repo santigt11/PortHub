@@ -35,7 +35,10 @@ execute(host / "bin/llvm-strip", "-o", "probe.so", "libhadesprobe.so")
 android = args.sdk / "platforms/android-36/android.jar"
 classes = out / "classes"
 classes.mkdir(exist_ok=True)
+touch_dir = src.parent / "bridge/touch/dev/porthub/touch"
+touch_extra = touch_dir / "VirtualXboxPad.java"
 execute("javac", "--release", "11", "-encoding", "UTF-8", "-classpath", android, "-d", classes,
+        *([touch_extra] if touch_extra.is_file() else []),
         src / "GameActivity.java", src / "SetupActivity.java", src / "DriverStart.java", src / "installer/GameFiles.java",
         src / "SaveProvider.java", src / "installer/SaveFiles.java",
         src.parent / "bridge/java/dev/porthub/bridge/BridgeProvider.java",
@@ -67,7 +70,16 @@ with ZipFile(out / "unsigned.apk", "a") as apk:
     apk.write(src / "WIDESCREEN-LICENSES.txt", "assets/WIDESCREEN-LICENSES.txt")
     apk.write(out / "probe.so", "lib/arm64-v8a/libhadesprobe.so")
     if not args.assets:
-        for lib in args.extra_libs:
+        # Sin los hooks de AdrenoTools el driver personalizado no carga en el probe standalone.
+        extra = list(args.extra_libs)
+        jni = src.parent.parent / "app/src/main/jniLibs/arm64-v8a"
+        for hook in ("libhook_impl.so", "libmain_hook.so"):
+            p = jni / hook
+            if p.is_file() and all(q.name != hook for q in extra):
+                extra.append(p)
+            elif not p.is_file():
+                print("warning: falta %s; el driver personalizado no cargara en el probe" % p)
+        for lib in extra:
             apk.write(lib, "lib/arm64-v8a/" + lib.name)
         if args.properties:
             apk.write(args.properties, "assets/porthub.properties")
