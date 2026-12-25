@@ -600,6 +600,24 @@ if (mode == "patch")
                 m.Body.Instructions.Add(Instruction.Create(OpCodes.Ret));
                 cmdFixed++;
             }
+        // PATCH_GC_SKIP=1: the game's GCManager forces blocking full collections (Collect/ForceCollect) at zone loads
+        // and other moments, even when the runtime's incremental collector is on (it only skips creating its own
+        // Update manager). Leave those collections to Mono's incremental collector (Silksong with UA_MONO64_GC_SLICE).
+        if (Environment.GetEnvironmentVariable("PATCH_GC_SKIP") == "1")
+        {
+            var gcManager = mod.GetType("GCManager");
+            if (gcManager != null)
+            {
+                int gcSkipped = 0;
+                foreach (var m in gcManager.Methods.Where(m => m.Name is "Collect" or "ForceCollect" && m.HasBody && m.ReturnType.FullName == "System.Void"))
+                {
+                    m.Body.Instructions.Clear(); m.Body.ExceptionHandlers.Clear(); m.Body.Variables.Clear();
+                    m.Body.Instructions.Add(Instruction.Create(OpCodes.Ret));
+                    gcSkipped++;
+                }
+                if (gcSkipped > 0) { cmdFixed++; Console.WriteLine($"  GCManager: {gcSkipped} blocking GC calls left to the incremental collector"); }
+            }
+        }
         // A Windows build of InControl names its platform "Windows ...", which rules out every Android controller layout,
         // and starts its XInput or native driver. Report Android, and leave the drivers off so it reads Unity's joysticks.
         var icPlatform = mod.GetType("InControl.Utility")?.Methods.FirstOrDefault(m => m.Name == "GetWindowsVersion" && m.HasBody);

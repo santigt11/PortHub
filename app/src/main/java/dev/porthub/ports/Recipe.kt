@@ -595,6 +595,12 @@ data class UnitySpec(
      */
     val env: List<String> = emptyList(),
     /**
+     * Mono64 with the incremental collector ([env] UA_MONO64_GC_SLICE): the game's own GCManager forces blocking full
+     * collections (ForceCollect/Collect) at zone loads and similar moments; let Mono's incremental collector handle
+     * them instead (patcher PATCH_GC_SKIP). Silksong: pauses drop from ~64 ms to 1-18 ms.
+     */
+    val skipBlockingGc: Boolean = false,
+    /**
      * Game mods PortHub ships for the game's own mod loader: folders under assets/unity/mods, copied to the saves
      * folder's Mods/ (e.g. "porthub_touch", tools/unity-runner/mods/stacklands-touch).
      */

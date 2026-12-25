@@ -523,6 +523,7 @@ class UnityBuilder(
                     spec.frameRate?.let { put("PATCH_FPS", it.toString()) }
                     if (spec.resolutions.isNotEmpty()) put("PATCH_RESOLUTIONS", spec.resolutions.joinToString(","))
                     if (spec.noPadKeyboardKeys) put("PATCH_PADKEYS", "1")
+                    if (spec.skipBlockingGc) put("PATCH_GC_SKIP", "1")
                     if (spec.gameArgs.isNotEmpty()) put("PATCH_ARGS", spec.gameArgs)
                 }
                 val patchStarted = PerfLog.start()
