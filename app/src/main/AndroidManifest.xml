@@ -49,6 +49,14 @@
             </intent-filter>
         </activity>
 
+        <!-- Launched by iiSU (or other frontends) for a .steam shortcut; opens the matching PortHub game. -->
+        <activity
+            android:name=".LaunchSteamActivity"
+            android:exported="true"
+            android:excludeFromRecents="true"
+            android:noHistory="true"
+            android:theme="@android:style/Theme.Translucent.NoTitleBar" />
+
         <service
             android:name=".WorkService"
             android:exported="false"

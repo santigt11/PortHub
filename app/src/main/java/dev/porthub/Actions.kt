@@ -36,6 +36,8 @@ import dev.porthub.ports.Cabinet
 import dev.porthub.ports.DirectXFile
 import dev.porthub.ports.DataSpec
 import dev.porthub.ports.EsdeExport
+import dev.porthub.ports.IisuConfig
+import dev.porthub.ports.IisuExport
 import dev.porthub.ports.Recipe
 import dev.porthub.ports.HadesSetup
 import dev.porthub.ports.HadesSaves
@@ -1118,6 +1120,59 @@ class Actions(private val ctx: Context) {
                 append(if (needHome.size == 1) "it" else "them")
                 append(" to the home screen first.")
             }
+        }
+    }
+
+    /** Installed PortHub games with a Steam app id, for `.steam` shortcuts in iiSU's Steam system. */
+    private fun iisuSteamGames(): List<Pair<String, Int>> {
+        val out = LinkedHashMap<Int, String>()
+        for (app in esdeApps().first) {
+            val recipe = s.recipes.all.firstOrNull { it.id == app.recipeId } ?: continue
+            val id = recipe.steamAppIds.firstOrNull() ?: continue
+            out.putIfAbsent(id, app.title)
+        }
+        return out.map { it.value to it.key }
+    }
+
+    /**
+     * Exports one `.steam` file (the Steam app id) per installed PortHub game, for iiSU's Steam system.
+     * Point iiSU's Steam folder at the chosen folder and pick PortHub as the game's emulator.
+     */
+    suspend fun exportIisuSteam(): String {
+        val shortcut = IisuExport.steamShortcuts(withContext(Dispatchers.IO) { iisuSteamGames() })
+        check(shortcut.isNotEmpty()) { "No installed PortHub game with a Steam app id yet." }
+        val tree = pickFolder("Choose iiSU's Steam folder") ?: return "Export cancelled"
+        runCatching { ctx.contentResolver.takePersistableUriPermission(tree, Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION) }
+        val count = withContext(Dispatchers.IO) { IisuExport.writeSteam(ctx.contentResolver, tree, shortcut) }
+        return "Exported $count .steam shortcut${if (count == 1) "" else "s"} for iiSU. Point iiSU's Steam system at that folder and choose PortHub as its emulator."
+    }
+
+    /**
+     * Adds PortHub to iiSU's `emuladores.json` (Steam and Windows consoles) and `supported_emulators.json`.
+     * Originals are backed up in PortHub's storage; copies of the updated files go to Download/PortHub-iiSU.
+     */
+    suspend fun configureIisu(): String {
+        if (!s.placer.hasAllFilesAccess()) throw java.io.IOException("PortHub needs All files access to update iiSU's emulator files.")
+        return withContext(Dispatchers.IO) {
+            val dir = java.io.File(android.os.Environment.getExternalStorageDirectory(), "Android/media/com.iisulauncher/iiSULauncher/Emuladores")
+            val emFile = java.io.File(dir, "emuladores.json")
+            val supFile = java.io.File(dir, "supported_emulators.json")
+            check(emFile.isFile && supFile.isFile) { "iiSU's emulator files weren't found. Open iiSU once, then try again." }
+            val emText = emFile.readText()
+            val supText = supFile.readText()
+            val emNew = IisuConfig.addEmulator(emText)
+            val supNew = IisuConfig.addSupported(supText)
+            val backup = java.io.File(ctx.getExternalFilesDir(null), "iisu-backup").apply { mkdirs() }
+            for ((name, old) in listOf("emuladores.json" to emText, "supported_emulators.json" to supText)) {
+                val file = java.io.File(backup, name)
+                if (!file.exists()) file.writeText(old)
+            }
+            emFile.writeText(emNew)
+            supFile.writeText(supNew)
+            val export = java.io.File(android.os.Environment.getExternalStorageDirectory(), "Download/PortHub-iiSU").apply { mkdirs() }
+            java.io.File(export, "emuladores.json").writeText(emNew)
+            java.io.File(export, "supported_emulators.json").writeText(supNew)
+            "PortHub added to iiSU's emulator lists. Copies are in Download/PortHub-iiSU for iiSU's Update emuladores.json."
         }
     }
 
