@@ -24,9 +24,9 @@ public class GameActivity extends NativeActivity {
 
     @Override protected void onCreate(Bundle state) {
         prepareStart();
-        super.onCreate(state);
-        // NativeActivity has loaded it already, but for itself: this lets Java find the functions above.
+        // NativeActivity's own loader does not expose the library's JNI methods to Java: register it before onCreate.
         System.loadLibrary("porthub_macos");
+        super.onCreate(state);
         touch = new TouchOverlay(this, BridgeProvider.property(this, "host"), new TouchOverlay.Backend() {
             @Override public void pad(int b, float[] a) { nativePad(b, a[0], a[1], a[2], a[3], a[4], a[5]); }
             @Override public void touch(float x, float y, boolean down) { nativeTouch(x, y, down); }

@@ -116,9 +116,9 @@ public final class GameActivity extends NativeActivity {
         // to the shim instead of Android's already loaded system libvulkan.
         boolean ok = preloadVulkan(getApplicationInfo().nativeLibraryDir + "/libvulkan.so");
         Log.i("KdVk", "preloadVulkan=" + ok);
-        super.onCreate(state);
-        // NativeActivity has loaded it already, but for itself: this lets Java find nativePad/nativeTouch/nativeSuspend.
+        // NativeActivity's own loader does not expose the library's JNI methods to Java: register it before onCreate.
         System.loadLibrary("kdprobe");
+        super.onCreate(state);
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         if (android.os.Build.VERSION.SDK_INT >= 28)
             getWindow().getAttributes().layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES;
