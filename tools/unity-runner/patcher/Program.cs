@@ -12,6 +12,7 @@
 //        patcher roundtrip <layouts.json> <serialized file>...   (check: re-writes every object with a layout)
 using Mono.Cecil;
 using Mono.Cecil.Cil;
+using Mono.Cecil.Rocks;
 
 var mode = args[0];
 switch (mode)
@@ -1108,8 +1109,78 @@ static int Shims(ModuleDefinition mod)
     //
     // On Android, Application.targetFrameRate = -1 (what games set with vsync on, e.g. Silksong) keeps the mobile
     // default of 30 fps instead of following the display as it does on desktop. Translate a target <= 0 to the
-    // display's current refresh rate (Unity 6's refreshRateRatio, or the older refreshRate), so vsync on runs at
-    // 60/120 Hz instead of 30 fps. Without a usable refresh rate, PATCH_FPS is the fallback.
+    // recipe's PATCH_FPS when the recipe sets one (a 120 Hz panel otherwise runs the game at 120 fps and heats
+    // up), else to the display's current refresh rate (Unity 6's refreshRateRatio, or the older refreshRate).
+    // The applied rate is also told to GameActivity, so the panel switches to a mode that matches it.
+    MethodDefinition? notify = null; bool notifyTried = false;
+    MethodDefinition? Notify()
+    {
+        if (notifyTried) return notify;
+        notifyTried = true;
+        try
+        {
+            TypeDefinition? FindAndroidType(string name)
+            {
+                var byRef = mod.GetTypeReferences().FirstOrDefault(r => r.FullName == "UnityEngine." + name)?.Resolve();
+                if (byRef != null) return byRef;
+                // Unity 6000 keeps these types in AndroidJNIModule, which this assembly may not reference
+                // directly; look through every referenced assembly, including Screen's own module's.
+                var scopes = mod.AssemblyReferences.ToList();
+                try { var sm = (getCurRes ?? getRes)?.DeclaringType.Resolve()?.Module; if (sm != null) scopes.AddRange(sm.AssemblyReferences); } catch { }
+                foreach (var asmRef in scopes)
+                {
+                    try { var td = new TypeReference("UnityEngine", name, mod, asmRef).Resolve(); if (td != null) return td; } catch { }
+                }
+                try { var byScreen = (getCurRes ?? getRes)?.DeclaringType.Resolve()?.Module.GetType("UnityEngine." + name); if (byScreen != null) return byScreen; } catch { }
+                try
+                {
+                    var dir = Path.GetDirectoryName((getCurRes ?? getRes)?.DeclaringType.Resolve()?.Module.FileName);
+                    if (!string.IsNullOrEmpty(dir))
+                        foreach (var f in new[] { "UnityEngine.AndroidJNIModule.dll", "UnityEngine.CoreModule.dll" })
+                        {
+                            var p = Path.Combine(dir, f);
+                            if (!File.Exists(p)) continue;
+                            var td = AssemblyDefinition.ReadAssembly(p).MainModule.GetType("UnityEngine." + name);
+                            if (td != null) return td;
+                        }
+                }
+                catch { }
+                return null;
+            }
+            var ajcDef = FindAndroidType("AndroidJavaClass");
+            var ajoDef = FindAndroidType("AndroidJavaObject");
+            if (ajcDef == null || ajoDef == null) return null;
+            var ajcCtor = mod.ImportReference(ajcDef.Methods.First(x => x.IsConstructor && x.Parameters.Count == 1 && x.Parameters[0].ParameterType.FullName == "System.String"));
+            var callStatic = mod.ImportReference(ajoDef.Methods.First(x => x.Name == "CallStatic" && !x.HasGenericParameters && x.Parameters.Count == 2 && x.Parameters[0].ParameterType.FullName == "System.String"));
+            var dispose = mod.ImportReference(ajoDef.Methods.First(x => x.Name == "Dispose" && x.Parameters.Count == 0));
+            var exc = mod.ImportReference(Corlib("System", "Exception"));
+            var m = new MethodDefinition("NotifyRefreshRate", MethodAttributes.Public | MethodAttributes.Static | MethodAttributes.HideBySig, mod.TypeSystem.Void);
+            m.Parameters.Add(new ParameterDefinition(mod.TypeSystem.Int32));
+            host.Methods.Add(m);
+            var b = m.Body; b.InitLocals = true; b.MaxStackSize = 8;
+            var vCls = new VariableDefinition(mod.ImportReference(ajcDef)); b.Variables.Add(vCls);
+            var vEx = new VariableDefinition(exc); b.Variables.Add(vEx);
+            var il = b.GetILProcessor();
+            var tryStart = il.Create(OpCodes.Ldstr, "dev.porthub.unityrunner.GameActivity");
+            var catchStart = il.Create(OpCodes.Stloc, vEx);
+            var ret = il.Create(OpCodes.Ret);
+            il.Append(tryStart);
+            il.Emit(OpCodes.Newobj, ajcCtor); il.Emit(OpCodes.Stloc, vCls);
+            il.Emit(OpCodes.Ldloc, vCls); il.Emit(OpCodes.Ldstr, "setPreferredFrameRate");
+            il.Emit(OpCodes.Ldc_I4_1); il.Emit(OpCodes.Newarr, mod.TypeSystem.Object);
+            il.Emit(OpCodes.Dup); il.Emit(OpCodes.Ldc_I4_0); il.Emit(OpCodes.Ldarg_0); il.Emit(OpCodes.Conv_R4); il.Emit(OpCodes.Box, mod.TypeSystem.Single); il.Emit(OpCodes.Stelem_Ref);
+            il.Emit(OpCodes.Callvirt, callStatic);
+            il.Emit(OpCodes.Ldloc, vCls); il.Emit(OpCodes.Callvirt, dispose);
+            il.Emit(OpCodes.Leave, ret);
+            il.Append(catchStart);
+            il.Append(ret);
+            b.ExceptionHandlers.Add(new ExceptionHandler(ExceptionHandlerType.Catch) { TryStart = tryStart, TryEnd = catchStart, HandlerStart = catchStart, HandlerEnd = ret, CatchType = exc });
+            b.OptimizeMacros();
+            return notify = m;
+        }
+        catch (Exception ex) { Console.WriteLine($"  shims: NotifyRefreshRate skipped: {ex.Message}"); return null; }
+    }
+    int? patchFps = int.TryParse(Environment.GetEnvironmentVariable("PATCH_FPS"), out var pf) ? pf : null;
     MethodDefinition? refreshRateShim = null;
     {
         var screenDef = (getCurRes ?? getRes)?.DeclaringType.Resolve();
@@ -1160,13 +1231,21 @@ static int Shims(ModuleDefinition mod)
         var m = new MethodDefinition("SetVSync", MethodAttributes.Public | MethodAttributes.Static | MethodAttributes.HideBySig, mod.TypeSystem.Void);
         m.Parameters.Add(new ParameterDefinition(mod.TypeSystem.Int32));
         host.Methods.Add(m);
+        m.Body.InitLocals = true;
+        var appliedV = new VariableDefinition(mod.TypeSystem.Int32); m.Body.Variables.Add(appliedV);
         var il = m.Body.GetILProcessor();
+        var notifyRef = Notify();
+        void EmitApplied()
+        {
+            il.Emit(OpCodes.Ldloc, appliedV); il.Emit(OpCodes.Call, setFps);
+            if (notifyRef != null) { il.Emit(OpCodes.Ldloc, appliedV); il.Emit(OpCodes.Call, notifyRef); }
+        }
         var own = il.Create(OpCodes.Ldarg_0);
         il.Emit(OpCodes.Ldstr, "PORTHUB_FPS"); il.Emit(OpCodes.Call, Setting()); il.Emit(OpCodes.Brfalse, own);
         il.Emit(OpCodes.Ldc_I4_0); il.Emit(OpCodes.Call, setVsync);
-        il.Emit(OpCodes.Ldstr, "PORTHUB_FPS"); il.Emit(OpCodes.Call, Setting()); il.Emit(OpCodes.Call, setFps); il.Emit(OpCodes.Ret);
+        il.Emit(OpCodes.Ldstr, "PORTHUB_FPS"); il.Emit(OpCodes.Call, Setting()); il.Emit(OpCodes.Stloc, appliedV); EmitApplied(); il.Emit(OpCodes.Ret);
         il.Append(own); il.Emit(OpCodes.Call, setVsync);
-        if (Environment.GetEnvironmentVariable("PATCH_FPS") is { } fps) { il.Emit(OpCodes.Ldc_I4, int.Parse(fps)); il.Emit(OpCodes.Call, setFps); }
+        if (patchFps is { } fps) { il.Emit(OpCodes.Ldc_I4, fps); il.Emit(OpCodes.Stloc, appliedV); EmitApplied(); }
         il.Emit(OpCodes.Ret);
         vsyncShim = m;
     }
@@ -1176,27 +1255,32 @@ static int Shims(ModuleDefinition mod)
         m.Parameters.Add(new ParameterDefinition(mod.TypeSystem.Int32));
         host.Methods.Add(m);
         var b = m.Body; b.InitLocals = true;
+        var applied = new VariableDefinition(mod.TypeSystem.Int32); b.Variables.Add(applied);
+        var hzVar = new VariableDefinition(mod.TypeSystem.Int32); b.Variables.Add(hzVar);
         var il = b.GetILProcessor();
-        var checkZero = il.Create(OpCodes.Ldarg_0);
-        var fallback = il.Create(OpCodes.Nop);
-        var real = il.Create(OpCodes.Ldarg_0);
-        il.Emit(OpCodes.Ldstr, "PORTHUB_FPS"); il.Emit(OpCodes.Call, Setting()); il.Emit(OpCodes.Brfalse, checkZero);
-        il.Emit(OpCodes.Ldstr, "PORTHUB_FPS"); il.Emit(OpCodes.Call, Setting()); il.Emit(OpCodes.Call, getFps); il.Emit(OpCodes.Ret);
-        il.Append(checkZero);
-        il.Emit(OpCodes.Ldc_I4_0); il.Emit(OpCodes.Bgt, real);
+        var notifyRef = Notify();
+        var exit = il.Create(OpCodes.Nop);
+        il.Emit(OpCodes.Ldstr, "PORTHUB_FPS"); il.Emit(OpCodes.Call, Setting()); il.Emit(OpCodes.Stloc, applied);
+        il.Emit(OpCodes.Ldloc, applied); il.Emit(OpCodes.Brtrue, exit);
+        il.Emit(OpCodes.Ldarg_0); il.Emit(OpCodes.Stloc, applied);
+        il.Emit(OpCodes.Ldloc, applied); il.Emit(OpCodes.Ldc_I4_0); il.Emit(OpCodes.Bgt, exit);
         if (refreshRateShim != null)
         {
-            var hz = new VariableDefinition(mod.TypeSystem.Int32); b.Variables.Add(hz);
-            il.Emit(OpCodes.Call, refreshRateShim); il.Emit(OpCodes.Stloc, hz);
-            il.Emit(OpCodes.Ldloc, hz); il.Emit(OpCodes.Ldc_I4_0); il.Emit(OpCodes.Ble, fallback);
-            il.Emit(OpCodes.Ldloc, hz); il.Emit(OpCodes.Call, getFps); il.Emit(OpCodes.Ret);
+            var afterHz = il.Create(OpCodes.Nop);
+            il.Emit(OpCodes.Call, refreshRateShim); il.Emit(OpCodes.Stloc, hzVar);
+            il.Emit(OpCodes.Ldloc, hzVar); il.Emit(OpCodes.Ldc_I4_0); il.Emit(OpCodes.Ble, afterHz);
+            il.Emit(OpCodes.Ldloc, hzVar); il.Emit(OpCodes.Stloc, applied);
+            il.Append(afterHz);
         }
-        il.Append(fallback);
-        if (Environment.GetEnvironmentVariable("PATCH_FPS") is { } fps)
+        if (patchFps is { } pfps)
         {
-            il.Emit(OpCodes.Ldc_I4, int.Parse(fps)); il.Emit(OpCodes.Call, getFps); il.Emit(OpCodes.Ret);
+            // The recipe's cap wins over the panel rate: vsync on a 120 Hz panel would otherwise run at 120 fps.
+            il.Emit(OpCodes.Ldc_I4, pfps); il.Emit(OpCodes.Stloc, applied);
         }
-        il.Append(real); il.Emit(OpCodes.Call, getFps); il.Emit(OpCodes.Ret);
+        il.Append(exit);
+        il.Emit(OpCodes.Ldloc, applied); il.Emit(OpCodes.Call, getFps);
+        if (notifyRef != null) { il.Emit(OpCodes.Ldloc, applied); il.Emit(OpCodes.Call, notifyRef); }
+        il.Emit(OpCodes.Ret);
         fpsShim = m;
     }
     int n = 0;
