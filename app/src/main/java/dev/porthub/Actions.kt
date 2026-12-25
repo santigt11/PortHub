@@ -1176,37 +1176,6 @@ class Actions(private val ctx: Context) {
         }
     }
 
-    /**
-     * Copies the installed games' icons into iiSU's Android-apps media folder. iiSU is an Android launcher, so its
-     * Apps tab already lists our installed games; these icons decorate them there.
-     */
-    suspend fun exportIisu(): String {
-        val apps = withContext(Dispatchers.IO) { esdeApps().first }
-        check(apps.isNotEmpty()) { "No PortHub games are installed yet." }
-        if (!s.placer.hasAllFilesAccess()) throw java.io.IOException("PortHub needs All files access to write into iiSU's media folder.")
-        val base = java.io.File(android.os.Environment.getExternalStorageDirectory(),
-            "Android/media/com.iisulauncher/iiSULauncher/assets/media/android/apps")
-        val count = withContext(Dispatchers.IO) {
-            var done = 0
-            for (app in apps) {
-                val pkg = app.packageName
-                val icon = runCatching { ctx.packageManager.getApplicationIcon(pkg) }.getOrNull() ?: continue
-                val bitmap = android.graphics.Bitmap.createBitmap(256, 256, android.graphics.Bitmap.Config.ARGB_8888)
-                val canvas = android.graphics.Canvas(bitmap)
-                icon.setBounds(0, 0, canvas.width, canvas.height)
-                icon.draw(canvas)
-                val dir = java.io.File(base, pkg).apply { mkdirs() }
-                val ok = runCatching {
-                    java.io.FileOutputStream(java.io.File(dir, "icon.png")).use { bitmap.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, it) }
-                }.getOrDefault(false)
-                if (ok) done++
-            }
-            done
-        }
-        check(count > 0) { "Couldn't write icons into iiSU's media folder." }
-        return "Exported $count icon${if (count == 1) "" else "s"} for iiSU. Its Apps tab already lists installed games; the icons show there."
-    }
-
     /** Makes and installs the home-screen app for a game played in a shared runner ([HomeApps]). */
     fun addToHomeScreen(game: LibraryGame, recipe: Recipe) =
         launchJob(homeKey(recipe), "Adding ${game.name} to the home screen") { doHomeApp(game, recipe, it) }

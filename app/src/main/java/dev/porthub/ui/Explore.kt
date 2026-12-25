@@ -364,7 +364,6 @@ private fun SettingsList(accounts: () -> Unit, focus: (SettingsPage) -> Modifier
     val scope = rememberCoroutineScope()
     val s = PortHubApp.services
     var exportingEsde by remember { mutableStateOf(false) }
-    var exportingIisu by remember { mutableStateOf(false) }
     var iisuBusy by remember { mutableStateOf(false) }
     var drivers by remember { mutableStateOf(false) }
     if (drivers) DriverLibrary { drivers = false }
@@ -410,25 +409,6 @@ private fun SettingsList(accounts: () -> Unit, focus: (SettingsPage) -> Modifier
                     Toast.makeText(ctx, e.message ?: "Couldn't export shortcuts", Toast.LENGTH_LONG).show()
                 } finally {
                     exportingEsde = false
-                }
-            }
-        }
-    }
-    IconRow(
-        Icons.Outlined.SportsEsports, "Export icons for iiSU",
-        if (exportingIisu) "Copying icons…" else "Copy app icons to iiSU's media folder",
-        tint = purple, later = if (exportingIisu) "Exporting…" else null,
-    ) {
-        if (!exportingIisu) {
-            exportingIisu = true
-            scope.launch {
-                try {
-                    val message = s.actions.exportIisu()
-                    Toast.makeText(ctx, message, Toast.LENGTH_LONG).show()
-                } catch (e: Exception) {
-                    Toast.makeText(ctx, e.message ?: "Couldn't export icons for iiSU", Toast.LENGTH_LONG).show()
-                } finally {
-                    exportingIisu = false
                 }
             }
         }
