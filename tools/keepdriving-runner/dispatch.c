@@ -12,13 +12,34 @@
 static pthread_mutex_t frame_lock = PTHREAD_MUTEX_INITIALIZER;
 static pthread_cond_t frame_ready = PTHREAD_COND_INITIALIZER;
 static int paused;
+static void save_cache(void);
 void render_pause(int pause)
 {
     pthread_mutex_lock(&frame_lock);
     paused = pause;
     if (!pause) pthread_cond_signal(&frame_ready);
     pthread_mutex_unlock(&frame_lock);
+    if (pause) {
+        // Pause is the safe moment to persist caches: guest main thread blocks in acquire.
+        void SerializeAllMapping(void);
+        save_cache();
+        SerializeAllMapping();
+        fprintf(stderr, "[kd] caches serialized on pause\n");
+    }
 }
+
+static double kd_now_ms(void)
+{
+    struct timespec ts;
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    return ts.tv_sec * 1000.0 + ts.tv_nsec / 1e6;
+}
+
+// Box64: write any new JIT blocks to the DynaCache folder (normally done at shutdown).
+void SerializeAllMapping(void);
+
+static unsigned long long kd_draw_calls, kd_submit_calls, kd_pipeline_calls, kd_pipeline_count;
+static double kd_pipeline_ms, kd_acquire_ms;
 
 // The engine keeps its fences, command pools and framebuffers in tables of
 // three and indexes them with the number vkAcquireNextImageKHR returns. Some
@@ -145,6 +166,7 @@ static void drop_device(VkDevice d, const void *guest)
 {
     (void)guest;
     if (d == warm_device) {
+        save_cache();
         vkDestroyPipelineCache(d, warm_cache, NULL);
         warm_device = VK_NULL_HANDLE;
         warm_cache = VK_NULL_HANDLE;
@@ -258,13 +280,19 @@ OBJECTS(OBJECT)
 static VkResult make_pass(VkDevice d, const VkRenderPassCreateInfo *ci, const void *a, VkRenderPass *out)
 {
     (void)a;
+    static int force_store = -1;
+    if (force_store < 0) {
+        const char *v = getenv("KD_FORCE_STORE");
+        force_store = v ? atoi(v) : 1;
+        fprintf(stderr, "[kd] render pass store override: %s\n", force_store ? "on" : "off");
+    }
     VkRenderPassCreateInfo copy = *ci;
     VkAttachmentDescription desc[16];
     if (ci->attachmentCount > 16) return VK_ERROR_TOO_MANY_OBJECTS;
     for (u32 i = 0; i < ci->attachmentCount; ++i) {
         desc[i] = ci->pAttachments[i];
         if (desc[i].format == VK_FORMAT_B8G8R8A8_UNORM) desc[i].format = VK_FORMAT_R8G8B8A8_UNORM;
-        if (desc[i].format < VK_FORMAT_D16_UNORM)
+        if (force_store && desc[i].format < VK_FORMAT_D16_UNORM)
             desc[i].storeOp = VK_ATTACHMENT_STORE_OP_STORE;
     }
     copy.pAttachments = desc;
@@ -352,6 +380,28 @@ static VkResult make_chain(VkDevice d, VkSwapchainKHR swap, const VkSwapchainCre
     }
     return VK_SUCCESS;
 }
+static VkPresentModeKHR kd_choose_present_mode(VkSurfaceKHR surface, VkPresentModeKHR requested)
+{
+    // Keep FIFO unless explicitly asked to test another mode through kd_config.txt.
+    VkPresentModeKHR chosen = VK_PRESENT_MODE_FIFO_KHR;
+    const char *env = getenv("KD_PRESENT_MODE");
+    if (env && *env) {
+        if (!strcasecmp(env, "mailbox")) chosen = VK_PRESENT_MODE_MAILBOX_KHR;
+        else if (!strcasecmp(env, "immediate")) chosen = VK_PRESENT_MODE_IMMEDIATE_KHR;
+        else if (!strcasecmp(env, "requested")) chosen = requested;
+    }
+    uint32_t n = 0, supported = 0;
+    VkPresentModeKHR modes[16];
+    if (!vkGetPhysicalDeviceSurfacePresentModesKHR(chain.gpu, surface, &n, NULL) && n) {
+        if (n > 16) n = 16;
+        if (!vkGetPhysicalDeviceSurfacePresentModesKHR(chain.gpu, surface, &n, modes))
+            for (uint32_t i = 0; i < n; ++i) if (modes[i] == chosen) supported = 1;
+    }
+    if (!supported) chosen = VK_PRESENT_MODE_FIFO_KHR;
+    fprintf(stderr, "[kd] present mode requested %d, env '%s', chosen %d (supported %u)\n",
+            (int)requested, env ? env : "", (int)chosen, n);
+    return chosen;
+}
 static VkResult make_swap(VkDevice d, const VkSwapchainCreateInfoKHR *ci, const void *a, VkSwapchainKHR *out)
 {
     (void)a;
@@ -363,7 +413,7 @@ static VkResult make_swap(VkDevice d, const VkSwapchainCreateInfoKHR *ci, const 
     }
     VkSwapchainCreateInfoKHR local = *ci;
     local.imageFormat = VK_FORMAT_R8G8B8A8_UNORM;
-    local.presentMode = VK_PRESENT_MODE_FIFO_KHR;
+    local.presentMode = kd_choose_present_mode(ci->surface, ci->presentMode);
     local.minImageCount = imitate("debug.porthub.hades.images", ci->minImageCount);
     fprintf(stderr, "[hades] swap format %u, transform %u alpha %u\n", ci->imageFormat, ci->preTransform, ci->compositeAlpha);
     local.compositeAlpha = VK_COMPOSITE_ALPHA_OPAQUE_BIT_KHR;
@@ -485,17 +535,29 @@ static VkResult pipelines(VkDevice d, VkPipelineCache cache, u32 n,
 {
     (void)a;
     if (!cache && d == warm_device) cache = warm_cache;
-    return vkCreateGraphicsPipelines(d, cache, n, infos, NULL, out);
+    double t0 = kd_now_ms();
+    VkResult r = vkCreateGraphicsPipelines(d, cache, n, infos, NULL, out);
+    kd_pipeline_ms += kd_now_ms() - t0;
+    __atomic_add_fetch(&kd_pipeline_calls, 1, __ATOMIC_RELAXED);
+    __atomic_add_fetch(&kd_pipeline_count, n, __ATOMIC_RELAXED);
+    return r;
+}
+static VkResult queue_submit(VkQueue q, u32 submitCount, const VkSubmitInfo *submits, VkFence fence)
+{
+    __atomic_add_fetch(&kd_submit_calls, submitCount, __ATOMIC_RELAXED);
+    return vkQueueSubmit(q, submitCount, submits, fence);
 }
 // A landscape SurfaceView on a portrait-native display can remain
 // suboptimal for its entire lifetime. Its images are still presentable.
 static VkResult acquire(VkDevice d, VkSwapchainKHR swap, u64 delay,
                         VkSemaphore semaphore, VkFence fence, u32 *index)
 {
+    double t0 = kd_now_ms();
     pthread_mutex_lock(&frame_lock);
     while (paused) pthread_cond_wait(&frame_ready, &frame_lock);
     pthread_mutex_unlock(&frame_lock);
     VkResult r = vkAcquireNextImageKHR(d, swap, delay, semaphore, fence, index);
+    kd_acquire_ms += kd_now_ms() - t0;
     if (swap == chain.swap && chain.swap && (r == VK_SUCCESS || r == VK_SUBOPTIMAL_KHR)) {
         unsigned mine = chain.next;
         chain.next = (mine + 1) % GUEST_IMAGES;
@@ -508,13 +570,30 @@ static unsigned draws;
 static void draw(VkCommandBuffer c, u32 n, u32 instances, u32 first, int offset, u32 first_instance)
 {
     __atomic_add_fetch(&draws, 1, __ATOMIC_RELAXED);
+    __atomic_add_fetch(&kd_draw_calls, 1, __ATOMIC_RELAXED);
     vkCmdDrawIndexed(c, n, instances, first, offset, first_instance);
+}
+static void draw_plain(VkCommandBuffer c, u32 vertexCount, u32 instanceCount,
+                       u32 firstVertex, u32 firstInstance)
+{
+    __atomic_add_fetch(&draws, 1, __ATOMIC_RELAXED);
+    __atomic_add_fetch(&kd_draw_calls, 1, __ATOMIC_RELAXED);
+    vkCmdDraw(c, vertexCount, instanceCount, firstVertex, firstInstance);
 }
 void input_frame(void);
 static VkResult present(VkQueue q, const VkPresentInfoKHR *info)
 {
     static unsigned frames;
     static struct timespec start;
+    static unsigned long long seen_draws, seen_submits, seen_pipeline_calls, seen_pipeline_count;
+    static double seen_pipeline_ms, seen_acquire_ms;
+    double present_t0 = kd_now_ms();
+    double acquire_ms = kd_acquire_ms - seen_acquire_ms;
+    unsigned long long draw_calls = __atomic_load_n(&kd_draw_calls, __ATOMIC_RELAXED) - seen_draws;
+    unsigned long long submit_calls = __atomic_load_n(&kd_submit_calls, __ATOMIC_RELAXED) - seen_submits;
+    unsigned long long pipeline_calls = __atomic_load_n(&kd_pipeline_calls, __ATOMIC_RELAXED) - seen_pipeline_calls;
+    unsigned long long pipeline_count = __atomic_load_n(&kd_pipeline_count, __ATOMIC_RELAXED) - seen_pipeline_count;
+    double pipeline_ms = kd_pipeline_ms - seen_pipeline_ms;
     VkResult r;
     if (chain.swap && info->swapchainCount == 1 && info->pSwapchains[0] == chain.swap) {
         unsigned mine = info->pImageIndices[0];
@@ -526,8 +605,25 @@ static VkResult present(VkQueue q, const VkPresentInfoKHR *info)
         r = copy_frame(queues[find_queue(q)].device, q, info, mine, real);
         if (r == VK_SUCCESS) r = vkQueuePresentKHR(q, &local);
     } else r = vkQueuePresentKHR(q, info);
+    double present_ms = kd_now_ms() - present_t0;
+    double total_ms = present_ms;
+    static double last_present_end;
+    if (last_present_end) total_ms += present_t0 - last_present_end;
+    if (total_ms >= 25.0)
+        fprintf(stderr, "[kd] slow frame %u: total %.1fms presentcall %.1fms acquire %.1fms draws +%llu submits +%llu pipelines +%llu/%llu (%.1fms) result %d\n",
+                frames + 1, total_ms, present_ms, acquire_ms, draw_calls, submit_calls,
+                pipeline_calls, pipeline_count, pipeline_ms, (int)r);
+    last_present_end = kd_now_ms();
+    seen_draws = __atomic_load_n(&kd_draw_calls, __ATOMIC_RELAXED);
+    seen_submits = __atomic_load_n(&kd_submit_calls, __ATOMIC_RELAXED);
+    seen_pipeline_calls = __atomic_load_n(&kd_pipeline_calls, __ATOMIC_RELAXED);
+    seen_pipeline_count = __atomic_load_n(&kd_pipeline_count, __ATOMIC_RELAXED);
+    seen_pipeline_ms = kd_pipeline_ms;
+    seen_acquire_ms = kd_acquire_ms;
     input_frame();
-    if (frames == 0) save_cache();
+    // Persist after startup and periodically so later scene pipelines survive next start.
+    // (JIT DynaCache is serialized on pause instead: doing it here cost ~0.9s hitches.)
+    if (frames == 300 || frames == 1800 || (frames > 1800 && frames % 3600 == 0)) save_cache();
     if (frames % 300 == 0) {
         struct timespec now;
         clock_gettime(CLOCK_MONOTONIC, &now);
@@ -592,7 +688,7 @@ static struct { bx_import_t im; void *bridge; } commands[] = {
     ENTRY(vkAllocateMemory, allocate), ENTRY(vkFreeMemory, deallocate),
     ENTRY(vkCreateSwapchainKHR, make_swap), ENTRY(vkDestroySwapchainKHR, drop_swap),
     ENTRY(vkGetSwapchainImagesKHR, swap_images), ENTRY(vkAcquireNextImageKHR, acquire), ENTRY(vkQueuePresentKHR, present),
-    ENTRY(vkGetDeviceQueue, get_queue), DIRECT(vkDeviceWaitIdle), DIRECT(vkQueueWaitIdle), DIRECT(vkQueueSubmit),
+    ENTRY(vkGetDeviceQueue, get_queue), DIRECT(vkDeviceWaitIdle), DIRECT(vkQueueWaitIdle), ENTRY(vkQueueSubmit, queue_submit),
     DIRECT(vkAllocateCommandBuffers), DIRECT(vkFreeCommandBuffers), DIRECT(vkResetCommandPool),
     DIRECT(vkBeginCommandBuffer), DIRECT(vkEndCommandBuffer), DIRECT(vkResetCommandBuffer),
     ENTRY(vkCreateDescriptorUpdateTemplateKHR, make_DescriptorUpdateTemplate),
@@ -613,7 +709,7 @@ static struct { bx_import_t im; void *bridge; } commands[] = {
     DIRECT(vkCmdBeginRenderPass), DIRECT(vkCmdEndRenderPass), DIRECT(vkCmdBindPipeline),
     DIRECT(vkCmdBindDescriptorSets), DIRECT(vkCmdSetViewport), DIRECT(vkCmdSetScissor),
     DIRECT(vkCmdBindVertexBuffers), DIRECT(vkCmdBindIndexBuffer), DIRECT(vkCmdPushConstants),
-    DIRECT(vkCmdDraw), ENTRY(vkCmdDrawIndexed, draw), DIRECT(vkCmdDispatch),
+    ENTRY(vkCmdDraw, draw_plain), ENTRY(vkCmdDrawIndexed, draw), DIRECT(vkCmdDispatch),
 };
 
 static void *instance_proc(VkInstance instance, const char *name)

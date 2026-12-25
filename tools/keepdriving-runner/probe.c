@@ -11,6 +11,7 @@
 #include <ctype.h>
 #include <errno.h>
 #include <sched.h>
+#include <sys/stat.h>
 
 extern bx_import_t hades_crt[], hades_math[], hades_platform[], hades_jump[];
 extern bx_import_t hades_extra[], hades_kernel[], hades_display[], hades_stdio[];
@@ -102,6 +103,21 @@ bx_import_t *__wrap_shim_lookup(const char *dll, const char *name)
     return im;
 }
 
+static void kd_prepare_profile_dirs(const char *root)
+{
+    // DXVK creates AppData\Local\dxvk with a single CreateDirectoryW call; the
+    // parent profile folders must exist first.
+    static const char *parts[] = {
+        "Users", "Users/Player", "Users/Player/AppData", "Users/Player/AppData/Local"
+    };
+    char path[PATH_MAX];
+    for (size_t i = 0; i < sizeof parts / sizeof parts[0]; ++i) {
+        snprintf(path, sizeof path, "%s/%s", root, parts[i]);
+        if (mkdir(path, 0755) && errno != EEXIST)
+            fprintf(stderr, "[kd] cannot create %s: %s\n", path, strerror(errno));
+    }
+}
+
 int kd_probe(int argc, char **argv)
 {
     (void)argc; (void)argv;
@@ -114,10 +130,17 @@ int kd_probe(int argc, char **argv)
     if (!getcwd(root, sizeof root)) return 1;
     setenv("BOX64_NOBANNER", "1", 1);
     setenv("BOX64_SHOWSEGV", "1", 1);
-    setenv("BOX64_DYNAREC_FASTNAN", "0", 1);
-    setenv("BOX64_DYNAREC_FASTROUND", "0", 1);
+    // Tuned defaults for Keep Driving (measured in the city minigame): fast NaN/rounding
+    // and yielding on PAUSE. kd_config.txt can still override any of them.
+    setenv("BOX64_DYNAREC_FASTNAN", "1", 1);
+    setenv("BOX64_DYNAREC_FASTROUND", "1", 1);
+    setenv("BOX64_DYNAREC_PAUSE", "1", 0);
+    // Persist the Box64 JIT cache beside the game; kd_config.txt can override it.
+    setenv("BOX64_DYNACACHE", "1", 0);
+    setenv("BOX64_DYNACACHE_FOLDER", "box64cache", 0);
     setenv("M1_LIST_MISSING", "1", 1);
     shim_set_root(root);
+    kd_prepare_profile_dirs(root);
     const char *saves = getenv("KD_SAVE_DIR");
     if (saves && *saves) {
         shim_set_redirect("C:\\Users\\Player\\AppData\\Local\\KeepDriving", saves);

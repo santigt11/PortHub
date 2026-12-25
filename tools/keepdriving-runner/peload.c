@@ -12,6 +12,8 @@
 // Optional hook for imports that live in another guest PE module (DXVK's
 // d3d11.dll imports dxgi.dll directly). Return an already callable x64 address.
 void* kd_import_override(const char* dll, const char* name);
+// Box64: register this PE as a named mapping so DynaCache can load/save its JIT blocks.
+void RecordEnvMappings(uintptr_t addr, size_t length, int fd);
 #define U16(p) (*(uint16_t*)(p))
 #define U32(p) (*(uint32_t*)(p))
 #define U64(p) (*(uint64_t*)(p))
@@ -22,7 +24,6 @@ int pe_load(const char* path, pe_image_t* img)
     if (fd < 0) { perror(path); return -1; }
     struct stat st; fstat(fd, &st);
     uint8_t* file = mmap(NULL, st.st_size, PROT_READ, MAP_PRIVATE, fd, 0);
-    close(fd);
     uint8_t* nt = file + U32(file + 0x3C);
     if (U32(nt) != 0x4550) { fprintf(stderr, "not PE\n"); return -1; }
     uint16_t nsec = U16(nt + 6), optsz = U16(nt + 20);
@@ -117,6 +118,9 @@ int pe_load(const char* path, pe_image_t* img)
     img->export_rva = U32(dd); img->export_size = U32(dd + 4);
     img->tls_rva = tls_rva;
     img->pdata_rva = U32(dd + 3 * 8); img->pdata_size = U32(dd + 3 * 8 + 4);
+    // Name this image for Box64 so DynaCache can restore its JIT blocks next start.
+    RecordEnvMappings((uintptr_t)base, imgsize, fd);
+    close(fd);
     munmap(file, st.st_size);
     return 0;
 }

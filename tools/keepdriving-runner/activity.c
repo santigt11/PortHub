@@ -16,6 +16,9 @@ int kd_probe(int argc, char **argv);
 void kd_attach_input(ANativeActivity *app, AInputQueue *queue);
 void kd_detach_input(ANativeActivity *app, AInputQueue *queue);
 void kd_input_focus(ANativeActivity *app, int focused);
+void render_pause(int pause);
+static void paused_cb(ANativeActivity *app) { (void)app; render_pause(1); }
+static void resumed_cb(ANativeActivity *app) { (void)app; render_pause(0); }
 static ANativeWindow *window_ref;
 static void *worker(void *arg)
 {
@@ -85,6 +88,8 @@ void ANativeActivity_onCreate(ANativeActivity *app, void *state, size_t size)
     app->callbacks->onInputQueueCreated = kd_attach_input;
     app->callbacks->onInputQueueDestroyed = kd_detach_input;
     app->callbacks->onWindowFocusChanged = kd_input_focus;
+    app->callbacks->onPause = paused_cb;
+    app->callbacks->onResume = resumed_cb;
     app->callbacks->onNativeWindowCreated = created;
     app->callbacks->onNativeWindowDestroyed = destroyed;
 }

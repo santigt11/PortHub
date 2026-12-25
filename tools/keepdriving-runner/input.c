@@ -52,7 +52,8 @@ static uint32_t vk_for_key(int code)
 }
 
 // ---------------- gamepad -> XInput state ----------------
-static kd_pad_state_t pad;
+static kd_pad_state_t pad, last_published;
+static int have_published;
 static uint16_t pad_keys, pad_hat;
 static uint8_t pad_key_lt, pad_key_rt, pad_axis_lt, pad_axis_rt;
 static int16_t pad_lx, pad_ly, pad_rx, pad_ry;
@@ -114,6 +115,9 @@ static void pad_publish(void)
         pad.rt = max_trig(pad_key_rt, pad_axis_rt, touch_rt);
     }
     pad_connected = 1;
+    if (have_published && !memcmp(&last_published, &pad, sizeof pad)) return;
+    last_published = pad;
+    have_published = 1;
     kd_pad_publish(&pad);
 }
 
