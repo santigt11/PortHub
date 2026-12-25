@@ -1530,7 +1530,7 @@ static int Shims(ModuleDefinition mod)
                     il.Emit(OpCodes.Ldarg_0); il.Emit(OpCodes.Ldc_I4, 323); il.Emit(OpCodes.Bge, retOrig);
                     il.Emit(OpCodes.Ldc_I4, 330); il.Emit(OpCodes.Stloc, kv);
                     il.Append(loop);
-                    il.Emit(OpCodes.Ldloc, kv); il.Emit(OpCodes.Conv_U4); il.Emit(OpCodes.Call, held); il.Emit(OpCodes.Brtrue, falseLbl);
+                    il.Emit(OpCodes.Conv_U4); il.Emit(OpCodes.Call, held); il.Emit(OpCodes.Brtrue, falseLbl);
                     il.Emit(OpCodes.Ldloc, kv); il.Emit(OpCodes.Ldc_I4_1); il.Emit(OpCodes.Add); il.Emit(OpCodes.Stloc, kv);
                     il.Emit(OpCodes.Ldloc, kv); il.Emit(OpCodes.Ldc_I4, 350); il.Emit(OpCodes.Blt, loop);
                     il.Emit(OpCodes.Call, virtAny); il.Emit(OpCodes.Brtrue, falseLbl);
