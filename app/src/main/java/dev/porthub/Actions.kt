@@ -12,6 +12,8 @@ import dev.porthub.ports.InstallNotConfirmedException
 import dev.porthub.ports.ItbBuilder
 import dev.porthub.ports.KeepDrivingBuilder
 import dev.porthub.ports.PerfLog
+import dev.porthub.ports.GlobalTouch
+import dev.porthub.ports.GlobalTouchSync
 import dev.porthub.ports.PortBridge
 import dev.porthub.ports.PortJson
 import dev.porthub.ports.PortStatus
@@ -43,6 +45,7 @@ import dev.porthub.steam.rootMessage
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.first
@@ -568,14 +571,101 @@ class Actions(private val ctx: Context) {
     suspend fun touch(recipe: Recipe, set: dev.porthub.touch.TouchSettings? = null): dev.porthub.touch.TouchSettings? =
         recipe.bridgePackage?.takeIf { recipe.touch }?.let { s.bridge.touch(it, s.unityBuilder.signingCertificate(), set) }
 
+    // The touch controls belong to PortHub, not to each game: one global layout, kept here and delivered to a
+    // game's app when it is opened. Edits made in a game's own quick menu are adopted back here afterwards.
+    private val globalTouch = GlobalTouch(ctx)
+    @Volatile private var pendingTouchRecipe: Recipe? = null
+    @Volatile private var touchAdoptRunning = false
+
+    /**
+     * The global touch settings. The first time, a per-game layout the player already made (the first installed
+     * game that has one) becomes the global one; after that the global file is the only copy PortHub trusts.
+     */
+    suspend fun globalTouchSettings(): dev.porthub.touch.TouchSettings {
+        if (globalTouch.kept() || globalTouch.migrated) return globalTouch.load()
+        val cert = s.unityBuilder.signingCertificate()
+        if (cert != null) {
+            val standard = dev.porthub.touch.TouchSettings.standard().toJson()
+            for (r in s.recipes.all.filter { it.touch }) {
+                val pkg = r.bridgePackage ?: continue
+                if (!s.installer.isInstalled(s.installer.knownPackage(r))) continue
+                val local = s.bridge.touch(pkg, cert) ?: continue
+                if (local.toJson() != standard) { globalTouch.save(local); break }
+            }
+        }
+        globalTouch.migrated = true
+        return globalTouch.load()
+    }
+
+    /**
+     * Brings [recipe]'s app and the global layout together before it opens: adopts what was edited in the
+     * game, or pushes the global layout into it. Null (and untouched) when the game is open or doesn't answer:
+     * opening must never wait on, or fight with, a running game.
+     */
+    suspend fun syncTouchFor(recipe: Recipe): dev.porthub.touch.TouchSettings? {
+        val pkg = recipe.bridgePackage?.takeIf { recipe.touch } ?: return null
+        val cert = s.unityBuilder.signingCertificate() ?: return null
+        val status = s.bridge.status(pkg, cert) ?: return null
+        if (status.running == true) return null
+        val global = globalTouchSettings()
+        val local = s.bridge.touch(pkg, cert) ?: return global
+        val localJson = local.toJson()
+        when (GlobalTouchSync.decide(localJson, globalTouch.lastSynced(pkg), global.toJson())) {
+            GlobalTouchSync.Action.NONE -> globalTouch.markSynced(pkg, localJson)
+            GlobalTouchSync.Action.ADOPT_LOCAL -> { globalTouch.save(local); globalTouch.markSynced(pkg, localJson) }
+            GlobalTouchSync.Action.PUSH_GLOBAL ->
+                if (s.bridge.touch(pkg, cert, global) != null) globalTouch.markSynced(pkg, global.toJson())
+        }
+        return globalTouch.load()
+    }
+
+    /** Every installed touch game gets the global layout (or hands its in-game edits back). */
+    suspend fun syncAllTouch() {
+        for (r in s.recipes.all.filter { it.touch }) {
+            if (s.installer.isInstalled(s.installer.knownPackage(r))) runCatching { syncTouchFor(r) }
+        }
+    }
+
+    /** Keeps [settings] as the global layout and delivers it to every installed touch game. Null on success. */
+    suspend fun saveGlobalTouch(settings: dev.porthub.touch.TouchSettings): String? =
+        if (!globalTouch.save(settings)) "Couldn't keep the layout."
+        else { globalTouch.migrated = true; runCatching { syncAllTouch() }.exceptionOrNull()?.message }
+
+    /** Back in PortHub after a touch game: adopt whatever its quick menu changed, once it has closed. */
+    fun adoptTouchOnReturn() {
+        val recipe = pendingTouchRecipe ?: return
+        if (touchAdoptRunning) return
+        touchAdoptRunning = true
+        s.appScope.launch {
+            try { if (syncTouchFor(recipe) != null) pendingTouchRecipe = null }
+            catch (_: Throwable) { }
+            finally { touchAdoptRunning = false }
+        }
+    }
+
     /** Games that can use another driver and are installed. */
     fun driverGames(): List<Recipe> = s.recipes.all.filter { it.drivers && s.installer.isInstalled(s.installer.knownPackage(it)) }
 
     /** After the default driver changed, or one was removed. */
     suspend fun sendDrivers() = driverGames().forEach { sendDriver(it) }
 
-    /** Starts the port; [game], when known, is remembered as played for the library's Continue row and sorting. */
+    /**
+     * Starts the port; [game], when known, is remembered as played for the library's Continue row and sorting.
+     * A touch game first brings its layout and the global one together (briefly, and never blocking on a
+     * provider that doesn't answer), so the layout waiting in its app is the player's current one.
+     */
     fun launchPort(recipe: Recipe, game: LibraryGame? = null, safe: Boolean = false): Boolean {
+        if (safe || !recipe.touch || recipe.bridgePackage == null) return startPort(recipe, game, safe)
+        if (s.installer.knownPackage(recipe) == null) return false
+        pendingTouchRecipe = recipe
+        s.appScope.launch {
+            runCatching { withTimeoutOrNull(4_000) { syncTouchFor(recipe) } }
+            withContext(Dispatchers.Main) { startPort(recipe, game, safe) }
+        }
+        return true
+    }
+
+    private fun startPort(recipe: Recipe, game: LibraryGame? = null, safe: Boolean = false): Boolean {
         val pkg = s.installer.knownPackage(recipe) ?: return false
         // A companion is what reads the game files, and only its own first screen asks for access to them.
         val waiting = companions(recipe).mapNotNull(s.installer::knownPackage)

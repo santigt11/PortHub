@@ -64,31 +64,24 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlin.math.roundToInt
 
-/** The touch controls of a game PortHub built, in its Controls tab. [status]: what its app said, null while it hasn't. */
+/**
+ * Settings → Controller & touch: the one touch layout every game shares. Saving it delivers it to each
+ * installed game app; edits made in a game's quick menu are adopted back here when the player returns.
+ */
 @Composable
-internal fun TouchSetting(recipe: Recipe, installed: Boolean, status: Result<PortStatus?>?, onSetUp: () -> Unit) {
+internal fun GlobalTouchSetting() {
     val s = PortHubApp.services
-    var kept by remember(recipe.id) { mutableStateOf<Result<TouchSettings?>?>(null) }
-    val ready = status?.getOrNull()?.touch == true
-    LaunchedEffect(recipe.id, ready) { if (ready) kept = Result.success(s.actions.touch(recipe)) }
-    when {
-        !recipe.touch -> FlatRow("Touch controls", later = "Not ready for this game yet. Use a controller.")
-        !installed -> Text("Set the game up first. Its touch controls can be changed here after that.", color = PanelColors.subtle)
-        status == null || ready && kept == null -> LinearProgressIndicator(Modifier.fillMaxWidth())
-        !ready -> {
-            Text("This game was set up before it had touch controls. Set it up again to use them; your saves stay.", color = PanelColors.subtle)
-            PanelButton("Set up again", onSetUp, primary = true)
-        }
-        else -> {
-            val settings = kept?.getOrNull()
-            if (settings == null) Text("The game's app didn't answer. Close this page and open it again.", color = PanelColors.subtle)
-            else key(settings) {
-                TouchEditor(settings) { changed ->
-                    if (s.actions.portStatus(recipe)?.running == true) "The game is open. Quit it first, or use the PortHub button in the game."
-                    else s.actions.touch(recipe, changed)?.let { kept = Result.success(it); null } ?: if (kept?.getOrNull() !== settings) null else "The game's app didn't take the changes."
-                }
-            }
-        }
+    var kept by remember { mutableStateOf<TouchSettings?>(null) }
+    LaunchedEffect(Unit) { kept = s.actions.globalTouchSettings() }
+    Text(
+        "One layout for every game, saved in PortHub. It is handed to a game when it opens; a layout changed " +
+            "in a game's own quick menu comes back here when you leave the game.",
+        style = MaterialTheme.typography.bodyMedium, color = PanelColors.subtle,
+    )
+    val settings = kept
+    if (settings == null) LinearProgressIndicator(Modifier.fillMaxWidth())
+    else key(settings) {
+        TouchEditor(settings) { changed -> s.actions.saveGlobalTouch(changed) }
     }
 }
 
@@ -225,7 +218,7 @@ internal fun TouchEditor(saved: TouchSettings, onSave: suspend (TouchSettings) -
     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
         FlowRow(Modifier.weight(1f)) {
             val kinds = listOf("D-pad" to (TouchControl.DPAD to "DPAD"), "Left stick" to (TouchControl.STICK to "LEFT"), "Right stick" to (TouchControl.STICK to "RIGHT")) +
-                TouchControl.BUTTONS.map { it to (TouchControl.BUTTON to it) }
+                TouchControl.BUTTONS.map { TouchControl.display(it) to (TouchControl.BUTTON to it) }
             Picker("Add control", kinds.map { it.first }, -1, { i ->
                 if (edit.add(kinds[i].second.first, kinds[i].second.second)) touched() else said = "A layout can have ${TouchProfile.MOST_CONTROLS} controls."
             }) { open -> Link("Add control", !testing, open) }
@@ -240,7 +233,7 @@ internal fun TouchEditor(saved: TouchSettings, onSave: suspend (TouchSettings) -
                     keep()
                     val now = settings.copy()
                     said = onSave(now)
-                    if (said == null) { kept = now.toJson(); Toast.makeText(ctx, "Saved. The game uses it the next time it's opened.", Toast.LENGTH_SHORT).show() }
+                    if (said == null) { kept = now.toJson(); Toast.makeText(ctx, "Saved. Every game uses it the next time it's opened.", Toast.LENGTH_SHORT).show() }
                 } finally { saving = false }
             }
         }, Modifier.width(160.dp), primary = changed, enabled = changed && !saving)
@@ -256,7 +249,8 @@ private fun ControlCard(edit: TouchEdit, c: TouchControl, touched: () -> Unit) {
     Column(Modifier.fillMaxWidth().background(PanelColors.item.copy(alpha = 0.6f), PanelItemShape).padding(12.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
         Rows(buildList {
             if (binds.size > 1) add {
-                Picker("Does", binds, binds.indexOf(c.bind), { i -> edit.begin(); edit.control()?.bind = binds[i]; touched() }) { open -> SettingRow("Does", c.bind, onClick = open) }
+
+                Picker("Does", binds.map { TouchControl.display(it) }, binds.indexOf(c.bind), { i -> edit.begin(); edit.control()?.bind = binds[i]; touched() }) { open -> SettingRow("Does", TouchControl.display(c.bind), onClick = open) }
             }
             if (!menu) add {
                 var label by remember(edit, edit.selected) { mutableStateOf(c.label.orEmpty()) }
@@ -306,12 +300,12 @@ private fun Link(label: String, enabled: Boolean = true, onClick: () -> Unit) = 
     color = MaterialTheme.colorScheme.primary.copy(alpha = if (enabled) 1f else 0.4f), fontWeight = FontWeight.SemiBold,
 )
 
-/** "A, L2, left stick 80%" for the test. */
+/** "A, LT, left stick 80%" for the test. */
 private fun inputNames(buttons: Int, axes: FloatArray): String = buildList {
-    val names = listOf("A", "B", "X", "Y", "SELECT", "GUIDE", "START", "L3", "R3", "L1", "R1", "up", "down", "left", "right")
+    val names = listOf("A", "B", "X", "Y", "SELECT", "GUIDE", "START", "L3", "R3", "LB", "RB", "up", "down", "left", "right")
     names.forEachIndexed { i, n -> if (buttons shr i and 1 == 1) add(n) }
-    if (axes[4] > 0) add("L2")
-    if (axes[5] > 0) add("R2")
+    if (axes[4] > 0) add("LT")
+    if (axes[5] > 0) add("RT")
     fun stick(name: String, x: Float, y: Float) { val m = kotlin.math.hypot(x, y); if (m > 0) add("$name ${(m * 100).roundToInt()}%") }
     stick("left stick", axes[0], axes[1])
     stick("right stick", axes[2], axes[3])

@@ -222,7 +222,7 @@ private fun Collection(icon: ImageVector, label: String, modifier: Modifier, lat
 }
 
 internal enum class SettingsPage(val title: String) {
-    MAIN("Settings"), DEVICE("Your device"), LIBRARY("Appearance & library"), COMPATIBILITY("Device compatibility"), STORAGE("Storage & downloads"),
+    MAIN("Settings"), DEVICE("Your device"), LIBRARY("Appearance & library"), CONTROLS("Controller & touch"), COMPATIBILITY("Device compatibility"), STORAGE("Storage & downloads"),
     UPDATES("Updates & release channel"), ABOUT("About & diagnostics")
 }
 
@@ -247,6 +247,7 @@ internal fun SettingsScreen(rail: Boolean, menu: () -> Unit, back: () -> Unit, a
                     SettingsPage.MAIN -> SettingsList(accounts, { if (it == last) Modifier.focusRequester(entry) else Modifier }) { last = it; page = it }
                     SettingsPage.DEVICE -> DevicePage()
                     SettingsPage.LIBRARY -> LibrarySettings()
+                    SettingsPage.CONTROLS -> GlobalTouchSetting()
                     SettingsPage.COMPATIBILITY -> { CompatibilityPage(); StepsSwitch() }
                     SettingsPage.STORAGE -> {
                         StorageCard()
@@ -297,7 +298,7 @@ private fun SettingsList(accounts: () -> Unit, focus: (SettingsPage) -> Modifier
     @Composable fun label(text: String) = GroupLabel(text, Modifier.padding(start = 4.dp, top = 8.dp, bottom = 2.dp))
     label("Personalisation")
     IconRow(Icons.Outlined.GridView, "Appearance & library", "Layout, sorting and which games show", focus(SettingsPage.LIBRARY), purple) { go(SettingsPage.LIBRARY) }
-    IconRow(Icons.Outlined.SportsEsports, "Controller & touch", "", tint = purple, later = "Default profiles aren't ready yet. Each game's settings has its own") {}
+    IconRow(Icons.Outlined.SportsEsports, "Controller & touch", "One layout for every game", focus(SettingsPage.CONTROLS), purple) { go(SettingsPage.CONTROLS) }
     line()
     label("Game management")
     IconRow(Icons.Outlined.Memory, "Device compatibility", "Warnings and help during setup", focus(SettingsPage.COMPATIBILITY), purple) { go(SettingsPage.COMPATIBILITY) }

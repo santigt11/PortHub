@@ -32,6 +32,8 @@ class MainActivity : ComponentActivity() {
     override fun onResume() {
         super.onResume()
         PortHubApp.services.actions.foreground.value = true
+        // A touch game may have been edited in its quick menu: adopt it into the global layout now.
+        PortHubApp.services.actions.adoptTouchOnReturn()
     }
 
     override fun onPause() {

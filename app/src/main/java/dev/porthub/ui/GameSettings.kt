@@ -133,7 +133,9 @@ internal fun GameSettingsPage(
     val tabs = SettingsTab.entries.filter {
         when (it) {
             SettingsTab.GRAPHICS -> ownDriver || laterDriver || options.any { o -> o.tab == OptionTab.GRAPHICS }
-            SettingsTab.CONTROLS -> r.touch || options.any { o -> o.tab == OptionTab.CONTROLS }
+            // The touch layout itself lives in Settings → Controller & touch (one for every game); only a
+            // game's own control options (its runner extras) belong on its page.
+            SettingsTab.CONTROLS -> options.any { o -> o.tab == OptionTab.CONTROLS }
             SettingsTab.MODS -> mods != null
             SettingsTab.SAVES -> here && game.steamAppId != null
             SettingsTab.ADVANCED -> true
@@ -156,7 +158,7 @@ internal fun GameSettingsPage(
                     r, here, status, driversChanged, onSetUp = { onSetUp(r); onDone() }, onChanged = { driversChanged += 1 },
                 )
                 if (tab == SettingsTab.GRAPHICS && laterDriver) FlatRow("Graphics driver", later = "Android's own. Choosing another isn't ready for this game yet.")
-                if (tab == SettingsTab.CONTROLS && r.touch) TouchSetting(r, here, status, onSetUp = { onSetUp(r); onDone() })
+
                 OptionsTab(
                     options.filter { (it.tab == OptionTab.GRAPHICS) == (tab == SettingsTab.GRAPHICS) }, values,
                     waiting = remember(r, changed) { s.gameSettings.waiting(r, GameSettings.LAUNCH) },
