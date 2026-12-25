@@ -5359,7 +5359,7 @@
             "Variations/il2cpp/Release/Libs/arm64-v8a/libmain.so",
             "Variations/il2cpp/Release/Libs/arm64-v8a/libunity.so"
           ],
-          "patchLibunity": false,
+          "patchLibunity": true,
           "classes": "Variations/il2cpp/Release/Classes/classes.jar",
           "abi": "arm64-v8a"
         },

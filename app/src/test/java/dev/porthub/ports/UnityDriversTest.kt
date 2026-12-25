@@ -125,6 +125,7 @@ class UnityDriversTest {
         assertEquals(recipe.apk.packageName, unity.packageName)
         assertEquals(listOf(774364), recipe.steam.depots)
         assertEquals("linux", recipe.steam.os)
+        assertTrue(unity.player.patchLibunity)
         assertTrue(unity.dataPathInShared)
         assertTrue(unity.noPadFallbackKeys)
         assertTrue(unity.noPadKeyboardKeys)

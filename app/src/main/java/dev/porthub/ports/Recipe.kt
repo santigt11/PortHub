@@ -738,7 +738,7 @@ data class UnityPlayerSpec(
         "Variations/mono/Release/MonoLibs/armeabi-v7a/libmono.so",
         "Variations/mono/Release/Libs/armeabi-v7a/libunity.so",
     ),
-    /** Apply the unity-runner's libunity.so patches (Unity 2017.4.27f1's player only). */
+    /** Apply the unity-runner's libunity.so patches (Unity 2017.4.27f1 players, and 2017.4.40f1 arm64's one job worker). */
     val patchLibunity: Boolean = true,
     /** The player's Java classes in the package (the IL2CPP player's are under Variations/il2cpp). */
     val classes: String = "Variations/mono/Release/Classes/classes.jar",

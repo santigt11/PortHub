@@ -499,10 +499,27 @@ static class Prep
         (0x35889C, 0xB901B669, NOP64, "gamepad Select not a keyboard key"),
     };
 
+    /// <summary>
+    /// Unity 2017.4.40f1's 64-bit engine (arm64-v8a, the IL2CPP player Blasphemous runs): CreateJobQueue is called
+    /// with -1 (the default: cores less one, four workers on the S24 FE) and reads it into w21. One worker measured
+    /// 134.8 -> 108.4 % CPU with FPS held (59.8 -> 59.6, p99 17.4 ms), fewer wakeups and less heat.
+    /// </summary>
+    static readonly (int at, uint orig, uint patched, string what)[] Libunity64_2017_40Patches =
+    {
+        (0x6F14F4, 0x2A0203F5, 0x52800035, "one job worker"),
+    };
+
     public static void Libunity(string src, string dst)
     {
         var d = File.ReadAllBytes(src);
-        var patches = d[4] == 2 ? Libunity64Patches : LibunityPatches;   // ELF class: 64-bit
+        (int at, uint orig, uint patched, string what)[] patches;
+        if (d[4] != 2) patches = LibunityPatches;
+        else
+        {
+            // Both 64-bit players are Unity 2017.4; 40f1 has the CreateJobQueue instruction at 0x6f14f4.
+            var job = d.Length > 0x6F14F8 ? BinaryPrimitives.ReadUInt32LittleEndian(d.AsSpan(0x6F14F4)) : 0;
+            patches = job == 0x2A0203F5 || job == 0x52800035 ? Libunity64_2017_40Patches : Libunity64Patches;
+        }
         foreach (var (at, orig, patched, what) in patches)
         {
             var cur = BinaryPrimitives.ReadUInt32LittleEndian(d.AsSpan(at));
