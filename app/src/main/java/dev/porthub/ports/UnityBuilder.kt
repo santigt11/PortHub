@@ -60,6 +60,8 @@ class UnityBuilder(
     /** The Mono64 bridge (installed as libil2cpp.so), Mono's 64-bit runtime and PortHub's FMOD player. */
     private val mono64Bridge get() = File(context.applicationInfo.nativeLibraryDir, "libporthub_mono64.so")
     private val mono64Runtime get() = File(context.applicationInfo.nativeLibraryDir, "libmonobdwgc-2.0.so")
+    /** The 2017 Mono64 bridge (tools/unity-runner/mono64 built for the 2017 runtime): it reads UA_MONO64_MANAGED and loads FMOD through the shim, which the generic bridge does not. */
+    private val mono64Bridge2017 get() = File(context.applicationInfo.nativeLibraryDir, "libporthub_mono64_2017.so")
     /** Unity 6000's Mono 6000 runtime, its Mono64 bridge and the Posix/native helpers it needs (Silksong). */
     private val mono64Bridge6000 get() = File(context.applicationInfo.nativeLibraryDir, "libporthub_mono64_6000.so")
     private val mono64Runtime6000 get() = File(context.applicationInfo.nativeLibraryDir, "libmonobdwgc-6000.so")
@@ -256,7 +258,7 @@ class UnityBuilder(
         val spec = requireNotNull(recipe.unity)
         val mono = requireNotNull(spec.mono64)
         val unity6 = isUnity6000(spec)
-        val bridge = if (unity6) mono64Bridge6000 else mono64Bridge
+        val bridge = if (unity6) mono64Bridge6000 else mono64Bridge2017
         val runtime = if (unity6) mono64Runtime6000 else mono64Runtime
         val runtimeExtras = if (unity6) listOf(mono64PosixHelper, mono64Native) else emptyList()
         check(tool.exists()) { "This PortHub build doesn't include the Unity tools (arm64 devices only)" }
@@ -946,7 +948,7 @@ class UnityBuilder(
         )
         val recipeDigest = runCatching { bytesDigest(PortJson.encodeToString(Recipe.serializer(), buildRecipe).toByteArray()) }.getOrDefault("")
         val unity6 = isUnity6000(spec)
-        val bridge = if (unity6) mono64Bridge6000 else mono64Bridge
+        val bridge = if (unity6) mono64Bridge6000 else mono64Bridge2017
         val runtime = if (unity6) mono64Runtime6000 else mono64Runtime
         val patcher = managedPatcher(mono)
         return listOfNotNull(

@@ -30,6 +30,11 @@ PortHub ships the results in `app/src/main/jniLibs/arm64-v8a`, stripped (`llvm-s
 `libporthub_monoposix.so`. The licences (MIT with some BSD parts) are in
 `app/src/main/assets/mono64-LICENSE.txt`.
 
+`build-bridge-2017.sh` builds the same `bridge.c` against Unity 2017.4's Mono (`libmonobdwgc-2.0.so`) as
+`libporthub_mono64_2017.so`, for the `Mono64Spec` 2017 games (Blasphemous): the bridge reads `UA_MONO64_MANAGED`,
+uses the game's `etc/mono/config` when it ships one, loads FMOD through `libfmodshim.so`, and stubs the newer
+API the 2017 runtime lacks. `gen.py --optional` turns each missing Mono function into a zero-returning stub.
+
 ## App
 
 The same app as the 32-bit runner's, with the player from `Variations/il2cpp` (`libmain.so`, `libunity.so`, `classes.jar`) and, in `lib/arm64-v8a`,

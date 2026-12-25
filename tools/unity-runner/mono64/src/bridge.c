@@ -34,8 +34,18 @@ extern void mono_method_get_param_names(P, S*); extern P mono_method_get_object(
 extern P mono_runtime_invoke(P, P, P*, P*), mono_object_to_string(P, P*); extern char* mono_string_to_utf8(P); extern void mono_free(P);
 extern void mono_add_internal_call(S, const void*), mono_set_dirs(S, S), mono_set_assemblies_path(S), mono_config_parse_memory(S), mono_set_signal_chaining(int);
 extern int mono_runtime_set_main_args(int, char**); extern P mono_domain_assembly_open(P, S); extern void mono_assembly_foreach(void (*)(P, P), P);
-extern P mono_gc_alloc_fixed(size_t, P, int, P, S); extern char* mono_type_get_name_full(P, int);
-extern void mono_unity_gc_heap_foreach(P, P), mono_unity_gc_handles_foreach_get_target(P, P), mono_trace_set_level_string(S), mono_trace_set_mask_string(S);
+extern P mono_gc_alloc_fixed(size_t, P, int, P, S) __attribute__((weak));
+extern void mono_gc_free_fixed(P) __attribute__((weak));
+extern char* mono_type_get_name_full(P, int);
+extern void mono_unity_gc_heap_foreach(P, P) __attribute__((weak)), mono_unity_gc_handles_foreach_get_target(P, P) __attribute__((weak)), mono_trace_set_level_string(S), mono_trace_set_mask_string(S);
+extern void mono_dl_fallback_register(void*, void*, void*, void*) __attribute__((weak));
+extern void mono_set_config_dir(S) __attribute__((weak));
+extern void mono_config_parse(S) __attribute__((weak));
+extern void mono_dllmap_insert(P, S, S, S, S) __attribute__((weak));
+extern void mono_config_parse_memory(S);
+extern void mono_gc_register_root(P, size_t, P, int, P, S) __attribute__((weak));
+extern void mono_gc_deregister_root(P) __attribute__((weak));
+extern void mono_unity_stop_gc_world(void) __attribute__((weak)), mono_unity_start_gc_world(void) __attribute__((weak));
 
 static P dom(void) { P d = mono_domain_get(); return d ? d : mono_get_root_domain(); }
 
@@ -52,23 +62,97 @@ EXPORT void il2cpp_add_internal_call(S name, const void* fn)
 }
 EXPORT const void* il2cpp_resolve_icall(S name) { for (ic_t* i = ics[hash(name)]; i; i = i->next) if (!strcmp(i->name, name)) return i->fn; return NULL; }
 
+// ---------------- native library loading (FMOD shim for the 2017 games) ----------------
+static char bridge_libdir[512];
+static void* fmod_handle;
+static void* (*fmod_resolve)(S);
+static int is_fmod_name(S name)
+{
+    if (!name) return 0;
+    S b = strrchr(name, '/'); b = b ? b + 1 : name;
+    return !strcmp(b, "fmod") || !strcmp(b, "fmodstudio") || !strcmp(b, "libfmod.so") || !strcmp(b, "libfmodstudio.so")
+        || !strncmp(b, "libfmod.so.", 11) || !strncmp(b, "libfmodstudio.so.", 17);
+}
+static void* ph_load(S name, int flags, char** err, void* ud)
+{
+    (void)flags; (void)err; (void)ud;
+    if (!name || !*name) return NULL;
+    const int mode = RTLD_NOW | RTLD_LOCAL;
+    if (!strcmp(name, "__Internal")) name = "libunity.so";
+    if (is_fmod_name(name) && bridge_libdir[0])
+    {
+        char fp[900]; snprintf(fp, sizeof fp, "%s/libfmodshim.so", bridge_libdir);
+        void* h = dlopen(fp, mode);
+        if (h) { fmod_handle = h; fmod_resolve = (void* (*)(S))dlsym(h, "porthub_fmod_resolve"); return h; }
+    }
+    void* h = dlopen(name, mode);
+    if (h) return h;
+    if (!strchr(name, '/') && bridge_libdir[0])
+    {
+        char p[900];
+        if (!strncmp(name, "lib", 3)) { if (strstr(name, ".so")) snprintf(p, sizeof p, "%s/%s", bridge_libdir, name); else snprintf(p, sizeof p, "%s/%s.so", bridge_libdir, name); }
+        else { if (strstr(name, ".so")) snprintf(p, sizeof p, "%s/lib%s", bridge_libdir, name); else snprintf(p, sizeof p, "%s/lib%s.so", bridge_libdir, name); }
+        h = dlopen(p, mode);
+        if (h) return h;
+    }
+    return NULL;
+}
+static void* ph_sym(void* h, S name, char** err, void* ud)
+{
+    (void)err; (void)ud;
+    if (fmod_resolve && h == fmod_handle && name) { void* p = fmod_resolve(name); if (p) return p; }
+    return h ? dlsym(h, name) : NULL;
+}
+static void ph_unload(void* h, void* ud) { (void)h; (void)ud; }
+
 // ---------------- start-up ----------------
 static char managed[600];   // the APK's Managed folder: the engine unpacks it to storage and says where before it starts the runtime
 extern void mono_unity_set_data_dir(S);
-EXPORT void il2cpp_set_data_dir(S dir) { snprintf(managed, sizeof managed, "%s", dir ? dir : ""); mono_unity_set_data_dir(dir); }
+EXPORT void il2cpp_set_data_dir(S dir)
+{
+    // Games built by buildMono64 keep their assemblies in shared storage: UA_MONO64_MANAGED says where.
+    S e = getenv("UA_MONO64_MANAGED"); if (!e || !*e) e = getenv("PORTHUB_MONO_MANAGED");
+    snprintf(managed, sizeof managed, "%s", (e && *e) ? e : (dir ? dir : ""));
+    mono_unity_set_data_dir(dir);
+}
 static void log_mono(S domain, S level, S msg, int fatal, P user) { (void)user; LOG("mono %s %s: %s%s", domain ? domain : "", level, msg, fatal ? " (fatal)" : ""); }
 EXPORT int il2cpp_init(S name)
 {
     LOG("starting Mono for %s with %s", name ? name : "?", managed);
     Dl_info di; char lib[512] = "", etc[640], cfg[1400];
     if (dladdr((void*)il2cpp_init, &di) && di.dli_fname) { snprintf(lib, sizeof lib, "%s", di.dli_fname); char* s = strrchr(lib, '/'); if (s) *s = 0; }
+    snprintf(bridge_libdir, sizeof bridge_libdir, "%s", lib);
+    // P/Invokes into the game's native libraries go through here: FMOD is replaced by PortHub's shim.
+    if (mono_dl_fallback_register) mono_dl_fallback_register((void*)ph_load, (void*)ph_sym, (void*)ph_unload, NULL);
     snprintf(etc, sizeof etc, "%s/etc", managed);
     extern void mono_trace_set_log_handler(P, P); mono_trace_set_log_handler((P)log_mono, NULL);
     S tr = getenv("PORTHUB_MONO_TRACE"); if (tr) { mono_trace_set_level_string("debug"); mono_trace_set_mask_string(tr); }
     mono_set_dirs(managed, etc); mono_set_assemblies_path(managed); mono_set_signal_chaining(1);
-    snprintf(cfg, sizeof cfg, "<configuration><dllmap dll=\"System.Native\" target=\"%s/libmono-native.so\"/>"
-        "<dllmap dll=\"MonoPosixHelper\" target=\"%s/libMonoPosixHelper.so\"/><dllmap dll=\"libc\" target=\"libc.so\"/></configuration>", lib, lib);
-    mono_config_parse_memory(cfg);
+    char etcCfg[900]; snprintf(etcCfg, sizeof etcCfg, "%s/mono/config", etc);
+    if (access(etcCfg, R_OK) == 0)
+    {
+        // The game's own config (the 2017 games ship etc/mono/config with their dllmaps).
+        if (mono_set_config_dir) mono_set_config_dir(etc);
+        if (mono_config_parse) mono_config_parse(NULL);
+        if (mono_dllmap_insert)
+        {
+            static const char* const helpers[][2] = {
+                { "MonoPosixHelper", "libMonoPosixHelper.so" }, { "System.Native", "libmono-native.so" },
+                { "System.Net.Security.Native", "libmono-native.so" }, { "System.Globalization.Native", "libmono-native.so" },
+            };
+            for (size_t i = 0; i < sizeof helpers / sizeof helpers[0]; i++)
+            {
+                char p[900]; snprintf(p, sizeof p, "%s/%s", lib, helpers[i][1]);
+                if (access(p, R_OK) == 0) mono_dllmap_insert(NULL, helpers[i][0], NULL, p, NULL);
+            }
+        }
+    }
+    else
+    {
+        snprintf(cfg, sizeof cfg, "<configuration><dllmap dll=\"System.Native\" target=\"%s/libmono-native.so\"/>"
+            "<dllmap dll=\"MonoPosixHelper\" target=\"%s/libMonoPosixHelper.so\"/><dllmap dll=\"libc\" target=\"libc.so\"/></configuration>", lib, lib);
+        mono_config_parse_memory(cfg);
+    }
     P d = mono_jit_init_version("Unity Root Domain", "v4.0.30319");
     if (!d) { LOG("mono_jit_init_version failed"); return 0; }
     // System.Configuration throws when the app has no config file name; the file itself needn't exist.
@@ -191,9 +275,25 @@ EXPORT void il2cpp_format_stack_trace(P e, char* out, int n)
 EXPORT void il2cpp_native_stack_trace(P e, P* a, int* n, char** u, char** i) { (void)e; if (a) *a = NULL; if (n) *n = 0; if (u) *u = NULL; if (i) *i = NULL; }
 
 // ---------------- memory ----------------
-EXPORT P il2cpp_gc_alloc_fixed(size_t n) { return mono_gc_alloc_fixed(n, NULL, 3, NULL, "engine"); }
-EXPORT void il2cpp_gc_foreach_heap(P f, P u) { mono_unity_gc_heap_foreach(f, u); }
-EXPORT void il2cpp_gchandle_foreach_get_target(P f, P u) { mono_unity_gc_handles_foreach_get_target(f, u); }
+// The 2017 runtime has no mono_gc_alloc_fixed: fall back to a plain rooted allocation, as the 2017 bridge did.
+EXPORT P il2cpp_gc_alloc_fixed(size_t n)
+{
+    if (mono_gc_alloc_fixed) return mono_gc_alloc_fixed(n, NULL, 3, NULL, "engine");
+    P p = calloc(1, n ? n : 1);
+    if (p && mono_gc_register_root) mono_gc_register_root(p, n, NULL, 0, NULL, "unity");
+    return p;
+}
+EXPORT void il2cpp_gc_free_fixed(P p)
+{
+    if (!p) return;
+    if (mono_gc_alloc_fixed && mono_gc_free_fixed) { mono_gc_free_fixed(p); return; }
+    if (mono_gc_deregister_root) mono_gc_deregister_root(p);
+    free(p);
+}
+EXPORT void il2cpp_gc_foreach_heap(P f, P u) { if (mono_unity_gc_heap_foreach) mono_unity_gc_heap_foreach(f, u); }
+EXPORT void il2cpp_gchandle_foreach_get_target(P f, P u) { if (mono_unity_gc_handles_foreach_get_target) mono_unity_gc_handles_foreach_get_target(f, u); }
+EXPORT void il2cpp_stop_gc_world(void) { if (mono_unity_stop_gc_world) mono_unity_stop_gc_world(); }
+EXPORT void il2cpp_start_gc_world(void) { if (mono_unity_start_gc_world) mono_unity_start_gc_world(); }
 
 // Unity 2019.4 reads AttributeUsageAttribute's m_allowMultiple and m_inherited. Newer class libraries call them
 // _allowMultiple and _inherited.
@@ -203,18 +303,30 @@ EXPORT P il2cpp_class_get_field_from_name(P klass, S name)
 
 // Unity 2019.4 asks for the search for unused objects in two calls. All threads stand still in between, maybe inside
 // malloc, so its lists get their memory straight from the kernel.
-extern P mono_unity_liveness_allocate_struct(P, unsigned, P, P, P); extern void mono_unity_liveness_finalize(P), mono_unity_liveness_free_struct(P);
-extern void mono_unity_stop_gc_world(void), mono_unity_start_gc_world(void);
+extern P mono_unity_liveness_allocate_struct(P, unsigned, P, P, P) __attribute__((weak)); extern void mono_unity_liveness_finalize(P) __attribute__((weak)), mono_unity_liveness_free_struct(P) __attribute__((weak));
+extern P mono_unity_liveness_calculation_begin(P, unsigned, P, P, void (*)(void), void (*)(void)) __attribute__((weak));
+extern void mono_unity_liveness_calculation_end(P) __attribute__((weak));
 static P live_blocks(P p, size_t n, P u)
 {
     (void)u; if (p && !n) { munmap(p, 8 * 1024); return NULL; }     // k_block_size in Mono's unity-liveness.c
     P r = mmap(NULL, n, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0); return r == MAP_FAILED ? NULL : r;
 }
 static void (*live_started)(void);
+static int live_via_begin;
 EXPORT P il2cpp_unity_liveness_calculation_begin(P filter, int max, P cb, P user, void (*started)(void), void (*stopped)(void))
-{ P s = mono_unity_liveness_allocate_struct(filter, (unsigned)max, cb, user, (P)live_blocks); live_started = started; if (stopped) stopped(); mono_unity_stop_gc_world(); return s; }
+{
+    // The 2017 runtime's own begin/end stop the world themselves (it has no mono_unity_stop_gc_world to do it here).
+    if (mono_unity_liveness_calculation_begin) { live_via_begin = 1; return mono_unity_liveness_calculation_begin(filter, (unsigned)max, cb, user, started, stopped); }
+    live_via_begin = 0;
+    if (!mono_unity_liveness_allocate_struct) return NULL;
+    P s = mono_unity_liveness_allocate_struct(filter, (unsigned)max, cb, user, (P)live_blocks); live_started = started; if (stopped) stopped(); if (mono_unity_stop_gc_world) mono_unity_stop_gc_world(); return s;
+}
 EXPORT void il2cpp_unity_liveness_calculation_end(P s)
-{ mono_unity_liveness_finalize(s); mono_unity_start_gc_world(); if (live_started) live_started(); mono_unity_liveness_free_struct(s); }
+{
+    if (!s) return;
+    if (live_via_begin) { if (mono_unity_liveness_calculation_end) mono_unity_liveness_calculation_end(s); return; }
+    if (mono_unity_liveness_finalize) mono_unity_liveness_finalize(s); if (mono_unity_start_gc_world) mono_unity_start_gc_world(); if (live_started) live_started(); if (mono_unity_liveness_free_struct) mono_unity_liveness_free_struct(s);
+}
 
 // ---------------- not needed to play: debugger, profiler, settings of the other runtime ----------------
 #define NONE(n) EXPORT uint64_t il2cpp_##n(void) { return 0; }
@@ -229,3 +341,17 @@ NONE(thread_get_name) NONE(thread_get_frame_at) NONE(thread_get_stack_depth) NON
 extern P mono_thread_current(void);
 EXPORT P il2cpp_thread_current(void) { return mono_domain_get() ? mono_thread_current() : NULL; }
 EXPORT P il2cpp_thread_get_all_attached_threads(size_t* n) { *n = 0; return NULL; }
+
+// The 2017 player's calls that the newer API list does not have (from the 2017 bridge).
+EXPORT P il2cpp_field_get_object(P f, P refclass) { return mono_field_get_value_object(dom(), refclass ? refclass : mono_field_get_parent(f), f); }
+EXPORT P il2cpp_field_get_from_reflection(P rf) { return rf ? *(P*)((char*)rf + 24) : NULL; }   // MonoReflectionField { object, klass, field }
+EXPORT void il2cpp_debug_foreach_method(P fn, P ud) { (void)fn; (void)ud; }
+EXPORT size_t il2cpp_memory_pool_get_region_size(void) { return 0; }
+EXPORT void il2cpp_memory_pool_set_region_size(size_t s) { (void)s; }
+EXPORT void il2cpp_profiler_install(P a, P b) { (void)a; (void)b; }
+EXPORT void il2cpp_profiler_set_events(int e) { (void)e; }
+EXPORT void il2cpp_profiler_install_enter_leave(P a, P b) { (void)a; (void)b; }
+EXPORT void il2cpp_profiler_install_allocation(P a) { (void)a; }
+EXPORT void il2cpp_profiler_install_gc(P a, P b) { (void)a; (void)b; }
+EXPORT void il2cpp_profiler_install_fileio(P a) { (void)a; }
+EXPORT void il2cpp_profiler_install_thread(P a, P b) { (void)a; (void)b; }
