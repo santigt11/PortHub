@@ -8,7 +8,6 @@
 #include <dlfcn.h>
 #include <stdlib.h>
 #include <string.h>
-#include <android/log.h>
 
 // A declared Android Vulkan feature does not ensure that the installed
 // driver can create an instance and expose a graphics queue and swapchain.
@@ -105,7 +104,6 @@ static void resume_game(ANativeActivity *app)
     render_pause(0);
 }
 void display_window(int width, int height);
-void display_set_native_window(ANativeWindow *window);
 
 void attach_input(ANativeActivity *, AInputQueue *);
 void detach_input(ANativeActivity *, AInputQueue *);
@@ -135,7 +133,6 @@ static void created(ANativeActivity *app, ANativeWindow *window)
     }
     fprintf(stderr, "[hades] persistent surface %d\n", persistent != NULL);
     hades_set_window(persistent ? persistent : window);
-    display_set_native_window(persistent ? persistent : window);
     if (resumed) render_pause(0);
     if (started) return;
     started = 1;
@@ -155,11 +152,6 @@ static void destroyed(ANativeActivity *app, ANativeWindow *window)
     (void)app; (void)window;
     render_pause(1);
     if (!persistent) hades_set_window(NULL);
-}
-
-static void destroy(ANativeActivity *app)
-{
-    (void)app;
 }
 
 // Called at once and again when the screen changes rate. Android 11 and later;
@@ -184,30 +176,19 @@ static void watch_screen_rate(void)
 
 void ANativeActivity_onCreate(ANativeActivity *app, void *state, size_t size)
 {
-    (void)size;
-    if (chdir(app->internalDataPath)) {
+    (void)state; (void)size;
+    if (chdir(app->internalDataPath) || !freopen("probe.log", "w", stderr)) {
         ANativeActivity_finish(app);
         return;
     }
-    // Sin probe.log el juego debe seguir arrancando (stderr queda donde esté).
-    if (!freopen("probe.log", "w", stderr))
-        __android_log_print(ANDROID_LOG_WARN, "Hades", "probe.log unavailable; keeping default stderr");
     setvbuf(stderr, NULL, _IONBF, 0);
     audio_init();
     watch_screen_rate();
     app->callbacks->onPause = pause_game;
     app->callbacks->onResume = resume_game;
-    app->callbacks->onDestroy = destroy;
     app->callbacks->onInputQueueCreated = attach_input;
     app->callbacks->onWindowFocusChanged = input_focus;
     app->callbacks->onInputQueueDestroyed = detach_input;
     app->callbacks->onNativeWindowCreated = created;
     app->callbacks->onNativeWindowDestroyed = destroyed;
-}
-
-void hades_save_caches_now(void);
-JNIEXPORT void JNICALL Java_dev_porthub_hadesprobe_GameActivity_nativeSaveCaches(JNIEnv *env, jclass cls)
-{
-    (void)env; (void)cls;
-    hades_save_caches_now();
 }

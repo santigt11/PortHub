@@ -7,12 +7,7 @@
 #include <math.h>
 #include <string.h>
 #include <sys/mman.h>
-#include <sys/stat.h>
 #include <dirent.h>
-#include <errno.h>
-#include <fcntl.h>
-#include <sys/system_properties.h>
-#include <android/log.h>
 
 extern bx_import_t hades_crt[], hades_math[], hades_platform[], hades_jump[], hades_launch[];
 extern bx_import_t hades_extra[], hades_kernel[], hades_display[], hades_stdio[], video_imports[];
@@ -30,39 +25,6 @@ void *sdl_impl(const char *name);
 int test_vulkan(void);
 int launch(pe_image_t *img);
 void shim_note_image(uint8_t *, size_t);
-
-// Box64: registrar un PE cargado por el runner como mapping con archivo para que
-// DynaCache asocie y serialice sus bloques JIT (si no, van a la lista global).
-void RecordEnvMappings(uintptr_t addr, size_t length, int fd);
-void hades_register_pe(const char *path, const void *base, size_t size)
-{
-    int fd = open(path, O_RDONLY);
-    if (fd < 0) {
-        fprintf(stderr, "[hades] no se pudo abrir %s para DynaCache: %s\n", path, strerror(errno));
-        __android_log_print(ANDROID_LOG_WARN, "hades_cache", "no se pudo abrir %s para DynaCache: %s", path, strerror(errno));
-        return;
-    }
-    RecordEnvMappings((uintptr_t)base, size, fd);
-    close(fd);
-    __android_log_print(ANDROID_LOG_INFO, "hades_cache", "dynacache: PE registrado %s (%zu KB)", path, size >> 10);
-    fprintf(stderr, "[hades] PE registrado para DynaCache: %s (%zu KB)\n", path, size >> 10);
-}
-
-void hades_dynacache_stats(const char *dir, int *files, long long *bytes)
-{
-    *files = 0; *bytes = 0;
-    DIR *d = dir ? opendir(dir) : NULL;
-    if (!d) return;
-    for (struct dirent *e; (e = readdir(d)); ) {
-        size_t n = strlen(e->d_name);
-        if (n <= 6 || strcmp(e->d_name + n - 6, ".box64")) continue;
-        char p[PATH_MAX];
-        struct stat st;
-        if (snprintf(p, sizeof p, "%s/%s", dir, e->d_name) < (int)sizeof p &&
-            !stat(p, &st) && S_ISREG(st.st_mode)) { ++*files; *bytes += st.st_size; }
-    }
-    closedir(d);
-}
 
 // The polygon solver initializes its minimum overlap from this MSVC data
 // export. A callable bridge would make it read instruction bytes as a float.
@@ -200,7 +162,7 @@ static int replace_text(const char *path, size_t prefix, const char *middle, siz
 
 static const char *newline_of(const char *text) { return strstr(text, "\r\n") ? "\r\n" : "\n"; }
 
-// [fjate] Widescreen patch helper: returns a malloc'd SJSON source with the FPS button.
+// Widescreen helper: returns a malloc'd SJSON source with the FPS button.
 char *fps_patch_resolution_sjson(const char *source, size_t length, size_t *out_length)
 {
     char *text = malloc(length + 1);
@@ -421,51 +383,8 @@ int hades_probe(int argc, char **argv)
     int widescreen = widescreen_prepare(root, display_w, display_h);
     setenv("BOX64_NOBANNER", "1", 1);
     setenv("BOX64_SHOWSEGV", "1", 1);
-    // Perfil Box64 experimental (apagado por defecto): debug.porthub.hades.box64=1|2.
-    // 1 = bloques mayores/avanzados y NaN/round rápidos; 2 = además PAUSE, SAFEFLAGS=0,
-    // SEP=2, WAIT=0 y atomics alineadas. Se lee una sola vez, antes de bx_init.
-    {
-        char prof[PROP_VALUE_MAX];
-        int nivel = __system_property_get("debug.porthub.hades.box64", prof) > 0 ? atoi(prof) : 0;
-        if (nivel >= 1) {
-            setenv("BOX64_DYNAREC_FORWARD", "1024", 1);
-            setenv("BOX64_DYNAREC_BIGBLOCK", "3", 1);
-            setenv("BOX64_DYNAREC_FASTNAN", "1", 1);
-            setenv("BOX64_DYNAREC_FASTROUND", "1", 1);
-            setenv("BOX64_DYNAREC_SEP", "1", 1);
-            setenv("BOX64_DYNACACHE_COMPRESS", "0", 1);
-        } else {
-            setenv("BOX64_DYNAREC_FASTNAN", "0", 1);
-            setenv("BOX64_DYNAREC_FASTROUND", "0", 1);
-        }
-        if (nivel >= 2) {
-            setenv("BOX64_DYNAREC_PAUSE", "1", 1);
-            setenv("BOX64_DYNAREC_SAFEFLAGS", "0", 1);
-            setenv("BOX64_DYNAREC_SEP", "2", 1);
-            setenv("BOX64_DYNAREC_WAIT", "0", 1);
-            setenv("BOX64_DYNAREC_ALIGNED_ATOMICS", "1", 1);
-        }
-        if (nivel > 0) fprintf(stderr, "[hades] perfil Box64 experimental nivel=%d\n", nivel);
-    }
-    // DynaCache de Box64 en una carpeta privada y persistente: guarda las traducciones
-    // ARM64 de Hades.exe/EngineWin64sv.dll para reutilizarlas en el siguiente arranque.
-    setenv("BOX64_DYNACACHE", "1", 1);
-    char dynacache_dir[PATH_MAX];
-    if (snprintf(dynacache_dir, sizeof dynacache_dir, "%s/dynacache", root) < (int)sizeof dynacache_dir) {
-        if (mkdir(dynacache_dir, 0700) && errno != EEXIST) {
-            __android_log_print(ANDROID_LOG_WARN, "hades_cache", "no se pudo crear %s: %s", dynacache_dir, strerror(errno));
-        } else {
-            setenv("BOX64_DYNACACHE_FOLDER", dynacache_dir, 1);
-            int files = 0;
-            long long bytes = 0;
-            hades_dynacache_stats(dynacache_dir, &files, &bytes);
-            __android_log_print(ANDROID_LOG_INFO, "hades_cache",
-                "dynacache: %d archivos, %lld bytes antes de bx_init (%s)", files, bytes, dynacache_dir);
-            fprintf(stderr, "[hades] dynacache: %d files, %lld bytes (%s)\n", files, bytes, dynacache_dir);
-        }
-    } else {
-        __android_log_print(ANDROID_LOG_WARN, "hades_cache", "ruta de dynacache demasiado larga (%s)", root);
-    }
+    setenv("BOX64_DYNAREC_FASTNAN", "0", 1);
+    setenv("BOX64_DYNAREC_FASTROUND", "0", 1);
     shim_set_root(root);
     shim_set_exe("Hades.exe");
     // Box64 temporarily replaces environ during initialization. Its setenv
@@ -482,7 +401,6 @@ int hades_probe(int argc, char **argv)
     if (status) return 2;
     pe_image_t img = {0};
     if (pe_load("EngineWin64sv.dll", &img) || !img.export_rva) return 3;
-    hades_register_pe("EngineWin64sv.dll", img.base, img.size);
     if (widescreen && !widescreen_patch_engine(img.base, img.size)) {
         fprintf(stderr, "[hades] widescreen: engine patch failed; restoring 16:9 UI\n");
         widescreen_restore_files(root);

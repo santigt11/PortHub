@@ -361,20 +361,12 @@ int hades_vk_selected_loaded(void)
     if (!vk_custom_user) return 1;
     char path[PATH_MAX * 2];
     snprintf(path, sizeof path, "%s/%s", vk_driver_dir, vk_driver_lib);
-    // La carpeta del driver puede aparecer en /proc/self/maps con otra ruta equivalente
-    // (por ejemplo /data/data/... aunque se pidió /data/user/0/...). Aceptar también la
-    // carpeta única del driver seguida del nombre de su biblioteca.
-    const char *folder = strrchr(vk_driver_dir, '/');
-    folder = folder ? folder + 1 : vk_driver_dir;
-    char suffix[PATH_MAX + NAME_MAX + 3];
-    snprintf(suffix, sizeof suffix, "/%s/%s", folder, vk_driver_lib);
-    int use_suffix = folder[0] && strcmp(folder, ".") && strcmp(folder, "..");
     FILE *f = fopen("/proc/self/maps", "r");
     if (!f) return 0;
     char line[1024];
     int found = 0;
     while (!found && fgets(line, sizeof line, f))
-        if (strstr(line, path) || (use_suffix && strstr(line, suffix))) found = 1;
+        if (strstr(line, path)) found = 1;
     fclose(f);
     return found;
 }

@@ -157,32 +157,27 @@ bx_import_t hades_platform[] = {
     {0}
 };
 
-static void *cached_create_mutex, *cached_getattrs, *cached_find_first;
-static pthread_once_t platform_imports_once = PTHREAD_ONCE_INIT;
-static void init_platform_imports(void)
-{
-    for (bx_import_t *p = shim_core_table; p->name; ++p)
-        if (!strcmp(p->name, "CreateMutexW")) cached_create_mutex = p->fn;
-    for (bx_import_t *p = shim_misc_table; p->name; ++p) {
-        if (!strcmp(p->name, "GetFileAttributesExW")) cached_getattrs = p->fn;
-        else if (!strcmp(p->name, "FindFirstFileExW")) cached_find_first = p->fn;
-    }
-}
 static u64 create_mutex(u64 sa, u64 own, const char *name)
 {
     (void)name;
-    pthread_once(&platform_imports_once, init_platform_imports);
-    if (!cached_create_mutex) return 0;
-    set_last_error(0);
-    return ((u64 (*)(u64, u64, u64))cached_create_mutex)(sa, own, 0);
+    for (bx_import_t *p = shim_core_table; p->name; ++p) {
+        if (!strcmp(p->name, "CreateMutexW")) {
+            set_last_error(0);
+            return ((u64 (*)(u64, u64, u64))p->fn)(sa, own, 0);
+        }
+    }
+    return 0;
 }
 static u32 attributes(WCHAR16 *name)
 {
-    pthread_once(&platform_imports_once, init_platform_imports);
-    if (!cached_getattrs) return UINT32_MAX;
-    u32 data[10];
-    u64 ok = ((u64 (*)(u64, u64, u64))cached_getattrs)((u64)name, 0, (u64)data);
-    return ok ? data[0] : UINT32_MAX;
+    for (bx_import_t *p = shim_misc_table; p->name; ++p) {
+        if (!strcmp(p->name, "GetFileAttributesExW")) {
+            u32 data[10];
+            u64 ok = ((u64 (*)(u64, u64, u64))p->fn)((u64)name, 0, (u64)data);
+            return ok ? data[0] : UINT32_MAX;
+        }
+    }
+    return UINT32_MAX;
 }
 static void debug_string(const char *text)
 {
@@ -191,9 +186,9 @@ static void debug_string(const char *text)
 static u64 find_first(u64 name, u64 data)
 {
     typedef u64 (*find_ex_t)(u64, u64, u64, u64, u64, u64);
-    pthread_once(&platform_imports_once, init_platform_imports);
-    if (cached_find_first) {
-            u64 h = ((find_ex_t)cached_find_first)(name, 0, data, 0, 0, 0);
+    for (bx_import_t *p = shim_misc_table; p->name; ++p)
+        if (!strcmp(p->name, "FindFirstFileExW")) {
+            u64 h = ((find_ex_t)p->fn)(name, 0, data, 0, 0, 0);
             // Fall back to Content/Movies/720p only when the original lookup
             // fails, preserving other installs and mods.
             if (h == INVALID_HANDLE) {
@@ -201,7 +196,7 @@ static u64 find_first(u64 name, u64 data)
                 char alt[PATH_MAX];
                 if (path && movie_720p_fallback(path, alt, sizeof alt)) {
                     WCHAR16 *wide = u2w_dup(alt);
-                    h = ((find_ex_t)cached_find_first)((u64)wide, 0, data, 0, 0, 0);
+                    h = ((find_ex_t)p->fn)((u64)wide, 0, data, 0, 0, 0);
                     free(wide);
                 }
                 free(path);

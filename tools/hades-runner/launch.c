@@ -1,6 +1,5 @@
 #include "shim.h"
 #include "wsi.h"
-#include <sys/system_properties.h>
 
 static pe_image_t *engine;
 extern u64 (*shim_proc_hook)(u64, const char *);
@@ -76,37 +75,15 @@ int test_vulkan(void)
 }
 
 int audio_ready(void);
-// Experimentos del motor tras propiedades (apagados = comportamiento actual):
-// debug.porthub.hades.loader=multi carga recursos en varios hilos;
-// debug.porthub.hades.deferred=1 añade /UseDeferredResourceCreation=true.
-static char loader_arg[48] = "/UseResourceLoaderSingleThread=true";
-static char deferred_arg[] = "/UseDeferredResourceCreation=true";
-static int use_deferred;
-static void init_engine_args(void)
-{
-    static int hecho;
-    if (hecho) return;
-    hecho = 1;
-    char v[PROP_VALUE_MAX];
-    if (__system_property_get("debug.porthub.hades.loader", v) > 0 && !strcmp(v, "multi"))
-        snprintf(loader_arg, sizeof loader_arg, "/UseResourceLoaderSingleThread=false");
-    use_deferred = __system_property_get("debug.porthub.hades.deferred", v) > 0 && v[0] == '1';
-}
 static char *args[] = {"Hades.exe", "/UseAnalytics=false", "/UseNativeAnalytics=false",
                        "/UseTelemetry=false", "/UseSound=false", "/DisableAudio=true",
-                       "/DirectLoadShell=true", loader_arg, NULL, NULL};
-static char cmdline_buf[512];
+                       "/DirectLoadShell=true", "/UseResourceLoaderSingleThread=true", NULL};
 static const char *command_line(void)
 {
-    init_engine_args();
-    const char *deferred = use_deferred ? " /UseDeferredResourceCreation=true" : "";
-    if (audio_ready())
-        snprintf(cmdline_buf, sizeof cmdline_buf, "Hades.exe /UseAnalytics=false /UseNativeAnalytics=false "
-            "/UseTelemetry=false /UseSound=true /DisableAudio=false /DirectLoadShell=true %s%s", loader_arg, deferred);
-    else
-        snprintf(cmdline_buf, sizeof cmdline_buf, "Hades.exe /UseAnalytics=false /UseNativeAnalytics=false "
-            "/UseTelemetry=false /UseSound=false /DisableAudio=true /DirectLoadShell=true %s%s", loader_arg, deferred);
-    return cmdline_buf;
+    if (audio_ready()) return "Hades.exe /UseAnalytics=false /UseNativeAnalytics=false "
+        "/UseTelemetry=false /UseSound=true /DisableAudio=false /DirectLoadShell=true /UseResourceLoaderSingleThread=true";
+    return "Hades.exe /UseAnalytics=false /UseNativeAnalytics=false /UseTelemetry=false "
+           "/UseSound=false /DisableAudio=true /DirectLoadShell=true /UseResourceLoaderSingleThread=true";
 }
 static char **argp = args;
 static int nargs = sizeof args / sizeof args[0] - 1, commode;
@@ -124,13 +101,10 @@ bx_import_t hades_launch[] = {
     {0}
 };
 
-void hades_register_pe(const char *path, const void *base, size_t size);
-
 int launch(pe_image_t *img)
 {
     pe_image_t exe = {0};
     if (pe_load("Hades.exe", &exe) || !exe.entry_rva || exe.tls_rva) return 8;
-    hades_register_pe("Hades.exe", exe.base, exe.size);
     engine = img;
     if (audio_ready()) {
         args[4] = "/UseSound=true";
@@ -138,9 +112,7 @@ int launch(pe_image_t *img)
     }
     shim_proc_hook = lookup;
     shim_dll_hook = load_library;
-    init_engine_args();
-    if (use_deferred) { args[8] = deferred_arg; nargs = 9; } else { args[8] = NULL; nargs = 8; }
-    fprintf(stderr, "[hades] entering Hades.exe: %s\n", command_line());
+    fprintf(stderr, "[hades] entering Hades.exe\n");
     u32 code = bx_call(exe.base + exe.entry_rva, 0);
     fprintf(stderr, "[hades] exe returned %u\n", code);
     return 9; // A game boot needs a real window and a running event loop.
