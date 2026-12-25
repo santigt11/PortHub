@@ -712,10 +712,11 @@ static int Shims(ModuleDefinition mod)
     var getSetRes = FindCall("UnityEngine.Screen", "SetResolution");
     var getCurRes = FindCall("UnityEngine.Screen", "get_currentResolution");
     bool padKeys = Environment.GetEnvironmentVariable("PATCH_PADKEYS") == "1" && (FindCall("UnityEngine.Input", "GetKey") ?? FindCall("UnityEngine.Input", "GetKeyDown")) != null;
+    bool virtPad = Environment.GetEnvironmentVariable("PATCH_VIRTPAD") == "1";
     var resHeights = (Environment.GetEnvironmentVariable("PATCH_RESOLUTIONS") ?? "").Split(',', StringSplitOptions.RemoveEmptyEntries).Select(int.Parse).ToList();
     var getVsync = FindCall("UnityEngine.QualitySettings", "set_vSyncCount");
     var getFps = FindCall("UnityEngine.Application", "set_targetFrameRate");
-    if (getTypes == null && getRes == null && getSetRes == null && getCurRes == null && getVsync == null && getFps == null && !padKeys) return 0;
+    if (getTypes == null && getRes == null && getSetRes == null && getCurRes == null && getVsync == null && getFps == null && !padKeys && !virtPad) return 0;
     var host = new TypeDefinition("", "PortHubShims", TypeAttributes.Public | TypeAttributes.Abstract | TypeAttributes.Sealed | TypeAttributes.BeforeFieldInit, mod.TypeSystem.Object);
     mod.Types.Add(host);
     TypeDefinition Corlib(string ns, string n) => new TypeReference(ns, n, mod, mod.TypeSystem.CoreLibrary).Resolve();
@@ -1069,7 +1070,7 @@ static int Shims(ModuleDefinition mod)
     // PATCH_PADKEYS=1: Unity's Android player also reports some gamepad buttons as keyboard keys (Start as Return, the
     // shoulders as Shift), so a game that switches between pad and keyboard prompts keeps flipping. Keyboard keys
     // (KeyCode below Mouse0, 323) read as up while any gamepad button (JoystickButton0-19, 330-349) is down.
-    if (padKeys)
+    if (padKeys && !virtPad)
         foreach (var name in new[] { "GetKey", "GetKeyDown" })
         {
             var orig = mod.GetTypes().SelectMany(t => t.Methods).Where(x => x.HasBody).SelectMany(x => x.Body.Instructions).Select(i => i.Operand as MethodReference)
@@ -1094,6 +1095,291 @@ static int Shims(ModuleDefinition mod)
                 foreach (var i in mm.Body.Instructions)
                     if (i.Operand is MethodReference r && r.FullName == orig.FullName) { i.Operand = m; n++; }
         }
+    // PATCH_VIRTPAD=1: PortHub's touch gamepad as a real Xbox joystick for Unity's legacy Input API.
+    // Rewired, InControl and plain Input.GetKey games all read UnityEngine.Input, so one rewrite here (the
+    // native joystick names/keys/axes merged with the canonical pad state from libporthub_virtpad) makes
+    // the touch pad an Xbox controller for every such game, with no per-game patch. The padkeys
+    // suppression (no keyboard keys while a pad button is held) is folded in when PATCH_PADKEYS is also set.
+    if (virtPad)
+    {
+        MethodReference? InputOrig(string name, string ret, string? param) =>
+            mod.GetTypes().SelectMany(t => t.Methods).Where(x => x.HasBody).SelectMany(x => x.Body.Instructions).Select(i => i.Operand as MethodReference)
+                .FirstOrDefault(r => r != null && r.DeclaringType.FullName == "UnityEngine.Input" && r.Name == name && r.ReturnType.FullName == ret &&
+                    (param == null ? r.Parameters.Count == 0 : r.Parameters.Count == 1 && r.Parameters[0].ParameterType.FullName == param));
+        var origGetKey = InputOrig("GetKey", "System.Boolean", "UnityEngine.KeyCode");
+        var origGetKeyDown = InputOrig("GetKeyDown", "System.Boolean", "UnityEngine.KeyCode");
+        var origGetKeyUp = InputOrig("GetKeyUp", "System.Boolean", "UnityEngine.KeyCode");
+        var origGetAxis = InputOrig("GetAxis", "System.Single", "System.String");
+        var origGetAxisRaw = InputOrig("GetAxisRaw", "System.Single", "System.String");
+        var origNames = InputOrig("GetJoystickNames", "System.String[]", null);
+        if (origGetKey != null || origGetKeyDown != null || origGetKeyUp != null || origGetAxis != null || origGetAxisRaw != null || origNames != null)
+        {
+            var virtRef = new ModuleReference("porthub_virtpad");
+            mod.ModuleReferences.Add(virtRef);
+            MethodDefinition Pinv(string name, TypeReference ret, params TypeReference[] ps)
+            {
+                var m = new MethodDefinition(name, MethodAttributes.Public | MethodAttributes.Static | MethodAttributes.HideBySig, ret);
+                foreach (var p in ps) m.Parameters.Add(new ParameterDefinition(p));
+                m.PInvokeInfo = new PInvokeInfo(PInvokeAttributes.CallConvWinapi, name, virtRef);
+                host.Methods.Add(m);
+                return m;
+            }
+            var padButtonsM = Pinv("porthub_pad_buttons", mod.TypeSystem.Int32);
+            var padAxisM = Pinv("porthub_pad_axis", mod.TypeSystem.Single, mod.TypeSystem.Int32);
+            var padConnectedM = Pinv("porthub_pad_connected", mod.TypeSystem.Int32);
+            MethodDefinition Helper(string name, TypeReference ret, params TypeReference[] ps)
+            {
+                var m = new MethodDefinition(name, MethodAttributes.Public | MethodAttributes.Static | MethodAttributes.HideBySig, ret);
+                foreach (var p in ps) m.Parameters.Add(new ParameterDefinition(p));
+                host.Methods.Add(m);
+                m.Body.InitLocals = true;
+                return m;
+            }
+            var prevField = new FieldDefinition("PortHubVirtPrev", FieldAttributes.Private | FieldAttributes.Static, new ArrayType(mod.TypeSystem.Int32));
+            host.Fields.Add(prevField);
+            var prevCctor = new MethodDefinition(".cctor", MethodAttributes.Private | MethodAttributes.Static | MethodAttributes.HideBySig | MethodAttributes.SpecialName | MethodAttributes.RTSpecialName, mod.TypeSystem.Void);
+            host.Methods.Add(prevCctor);
+            prevCctor.Body.InitLocals = true;
+            {
+                var il = prevCctor.Body.GetILProcessor();
+                il.Emit(OpCodes.Ldc_I4, 20); il.Emit(OpCodes.Newarr, mod.TypeSystem.Int32); il.Emit(OpCodes.Stsfld, prevField); il.Emit(OpCodes.Ret);
+            }
+            // Canonical button for a Unity joystick index: Android order A B X Y LB RB LT RT L3 R3 Start Select Guide.
+            var virtLevel = Helper("PortHubVirtLevel", mod.TypeSystem.Boolean, mod.TypeSystem.Int32);
+            {
+                var il = virtLevel.Body.GetILProcessor();
+                var trueLbl = il.Create(OpCodes.Ldc_I4_1);
+                var falseLbl = il.Create(OpCodes.Ldc_I4_0);
+                il.Emit(OpCodes.Call, padConnectedM); il.Emit(OpCodes.Brfalse, falseLbl);
+                foreach (var (joy, ax) in new[] { (6, 4), (7, 5) })
+                {
+                    var next = il.Create(OpCodes.Nop);
+                    il.Emit(OpCodes.Ldarg_0); il.Emit(OpCodes.Ldc_I4, joy); il.Emit(OpCodes.Bne_Un, next);
+                    il.Emit(OpCodes.Ldc_I4, ax); il.Emit(OpCodes.Call, padAxisM); il.Emit(OpCodes.Ldc_R4, 0.35f); il.Emit(OpCodes.Bgt, trueLbl);
+                    il.Append(next);
+                }
+                foreach (var (joy, bit) in new[] { (0, 0), (1, 1), (2, 2), (3, 3), (8, 7), (9, 8), (10, 6), (11, 4), (12, 5), (4, 9), (5, 10) })
+                {
+                    var next = il.Create(OpCodes.Nop);
+                    il.Emit(OpCodes.Ldarg_0); il.Emit(OpCodes.Ldc_I4, joy); il.Emit(OpCodes.Bne_Un, next);
+                    il.Emit(OpCodes.Call, padButtonsM); il.Emit(OpCodes.Ldc_I4, 1 << bit); il.Emit(OpCodes.And); il.Emit(OpCodes.Brtrue, trueLbl);
+                    il.Append(next);
+                }
+                il.Append(falseLbl); il.Emit(OpCodes.Ret);
+                il.Append(trueLbl); il.Emit(OpCodes.Ret);
+            }
+            MethodDefinition VirtEdge(string name, bool down)
+            {
+                var m = Helper(name, mod.TypeSystem.Boolean, mod.TypeSystem.Int32);
+                var il = m.Body.GetILProcessor();
+                var nowV = new VariableDefinition(mod.TypeSystem.Boolean); var prevV = new VariableDefinition(mod.TypeSystem.Int32);
+                m.Body.Variables.Add(nowV); m.Body.Variables.Add(prevV);
+                var trueLbl = il.Create(OpCodes.Ldc_I4_1);
+                var falseLbl = il.Create(OpCodes.Ldc_I4_0);
+                il.Emit(OpCodes.Ldarg_0); il.Emit(OpCodes.Call, virtLevel); il.Emit(OpCodes.Stloc, nowV);
+                il.Emit(OpCodes.Ldsfld, prevField); il.Emit(OpCodes.Ldarg_0); il.Emit(OpCodes.Ldelem_I4); il.Emit(OpCodes.Stloc, prevV);
+                il.Emit(OpCodes.Ldsfld, prevField); il.Emit(OpCodes.Ldarg_0); il.Emit(OpCodes.Ldloc, nowV); il.Emit(OpCodes.Stelem_I4);
+                if (down) { il.Emit(OpCodes.Ldloc, nowV); il.Emit(OpCodes.Brfalse, falseLbl); il.Emit(OpCodes.Ldloc, prevV); il.Emit(OpCodes.Brtrue, falseLbl); }
+                else { il.Emit(OpCodes.Ldloc, nowV); il.Emit(OpCodes.Brtrue, falseLbl); il.Emit(OpCodes.Ldloc, prevV); il.Emit(OpCodes.Brfalse, falseLbl); }
+                il.Append(trueLbl); il.Emit(OpCodes.Ret);
+                il.Append(falseLbl); il.Emit(OpCodes.Ret);
+                return m;
+            }
+            var virtTrack = Helper("PortHubVirtTrack", mod.TypeSystem.Boolean, mod.TypeSystem.Int32);
+            {
+                var il = virtTrack.Body.GetILProcessor();
+                var nowV = new VariableDefinition(mod.TypeSystem.Boolean);
+                virtTrack.Body.Variables.Add(nowV);
+                il.Emit(OpCodes.Ldarg_0); il.Emit(OpCodes.Call, virtLevel); il.Emit(OpCodes.Stloc, nowV);
+                il.Emit(OpCodes.Ldsfld, prevField); il.Emit(OpCodes.Ldarg_0); il.Emit(OpCodes.Ldloc, nowV); il.Emit(OpCodes.Stelem_I4);
+                il.Emit(OpCodes.Ldloc, nowV); il.Emit(OpCodes.Ret);
+            }
+            var virtDown = VirtEdge("PortHubVirtDown", true);
+            var virtUp = VirtEdge("PortHubVirtUp", false);
+            MethodDefinition VirtJoy(string name, MethodDefinition edge)
+            {
+                var m = Helper(name, mod.TypeSystem.Boolean, mod.TypeSystem.Int32);
+                var il = m.Body.GetILProcessor();
+                var falseLbl = il.Create(OpCodes.Ldc_I4_0);
+                var vn = new VariableDefinition(mod.TypeSystem.Int32);
+                m.Body.Variables.Add(vn);
+                il.Emit(OpCodes.Ldarg_0); il.Emit(OpCodes.Ldc_I4, 330); il.Emit(OpCodes.Sub); il.Emit(OpCodes.Stloc, vn);
+                il.Emit(OpCodes.Ldloc, vn); il.Emit(OpCodes.Ldc_I4_0); il.Emit(OpCodes.Blt, falseLbl);
+                il.Emit(OpCodes.Ldloc, vn); il.Emit(OpCodes.Ldc_I4, 20); il.Emit(OpCodes.Bge, falseLbl);
+                il.Emit(OpCodes.Ldloc, vn); il.Emit(OpCodes.Call, edge); il.Emit(OpCodes.Ret);
+                il.Append(falseLbl); il.Emit(OpCodes.Ret);
+                return m;
+            }
+            var virtKeyLevel = VirtJoy("PortHubVirtKeyLevel", virtTrack);
+            var virtKeyDown = VirtJoy("PortHubVirtKeyDown", virtDown);
+            var virtKeyUp = VirtJoy("PortHubVirtKeyUp", virtUp);
+            var virtAny = Helper("PortHubVirtAny", mod.TypeSystem.Boolean);
+            {
+                var il = virtAny.Body.GetILProcessor();
+                var trueLbl = il.Create(OpCodes.Ldc_I4_1);
+                var falseLbl = il.Create(OpCodes.Ldc_I4_0);
+                il.Emit(OpCodes.Call, padConnectedM); il.Emit(OpCodes.Brfalse, falseLbl);
+                il.Emit(OpCodes.Call, padButtonsM); il.Emit(OpCodes.Brtrue, trueLbl);
+                foreach (var ax in new[] { 4, 5 })
+                {
+                    il.Emit(OpCodes.Ldc_I4, ax); il.Emit(OpCodes.Call, padAxisM); il.Emit(OpCodes.Ldc_R4, 0.35f); il.Emit(OpCodes.Bgt, trueLbl);
+                }
+                il.Append(falseLbl); il.Emit(OpCodes.Ret);
+                il.Append(trueLbl); il.Emit(OpCodes.Ret);
+            }
+            var virtAxisByIndex = Helper("PortHubVirtAxisByIndex", mod.TypeSystem.Single, mod.TypeSystem.Int32);
+            {
+                var il = virtAxisByIndex.Body.GetILProcessor();
+                void AxisCase(int n, Action emit)
+                {
+                    var next = il.Create(OpCodes.Nop);
+                    il.Emit(OpCodes.Ldarg_0); il.Emit(OpCodes.Ldc_I4, n); il.Emit(OpCodes.Bne_Un, next);
+                    emit();
+                    il.Append(next);
+                }
+                void AxisRet(int ax, bool neg)
+                {
+                    il.Emit(OpCodes.Ldc_I4, ax); il.Emit(OpCodes.Call, padAxisM);
+                    if (neg) il.Emit(OpCodes.Neg);
+                    il.Emit(OpCodes.Ret);
+                }
+                void HatRet(int plusBit, int minusBit)
+                {
+                    il.Emit(OpCodes.Call, padButtonsM); il.Emit(OpCodes.Ldc_I4, 1 << plusBit); il.Emit(OpCodes.And);
+                    il.Emit(OpCodes.Call, padButtonsM); il.Emit(OpCodes.Ldc_I4, 1 << minusBit); il.Emit(OpCodes.And);
+                    il.Emit(OpCodes.Sub); il.Emit(OpCodes.Conv_R4); il.Emit(OpCodes.Ret);
+                }
+                AxisCase(1, () => AxisRet(0, false));
+                AxisCase(2, () => AxisRet(1, true));
+                AxisCase(3, () => AxisRet(2, false));
+                AxisCase(4, () => AxisRet(3, false));
+                AxisCase(5, () => HatRet(14, 13));
+                AxisCase(6, () => HatRet(12, 11));
+                AxisCase(7, () => AxisRet(4, false));
+                AxisCase(8, () => AxisRet(5, false));
+                AxisCase(9, () => AxisRet(4, false));
+                AxisCase(10, () => AxisRet(5, false));
+                il.Emit(OpCodes.Ldc_R4, 0f); il.Emit(OpCodes.Ret);
+            }
+            var strEquals = mod.ImportReference(Corlib("System", "String").Methods.First(x => x.Name == "Equals" && x.IsStatic && x.Parameters.Count == 2));
+            var strEndsWith = mod.ImportReference(Corlib("System", "String").Methods.First(x => x.Name == "EndsWith" && x.Parameters.Count == 1 && x.Parameters[0].ParameterType.FullName == "System.String"));
+            var virtAxis = Helper("PortHubVirtAxis", mod.TypeSystem.Single, mod.TypeSystem.String);
+            {
+                var il = virtAxis.Body.GetILProcessor();
+                var notNull = il.Create(OpCodes.Nop);
+                il.Emit(OpCodes.Ldarg_0); il.Emit(OpCodes.Brtrue, notNull);
+                il.Emit(OpCodes.Ldc_R4, 0f); il.Emit(OpCodes.Ret);
+                il.Append(notNull);
+                void Named(string name, Action emit)
+                {
+                    var next = il.Create(OpCodes.Nop);
+                    il.Emit(OpCodes.Ldarg_0); il.Emit(OpCodes.Ldstr, name); il.Emit(OpCodes.Call, strEquals); il.Emit(OpCodes.Brfalse, next);
+                    emit();
+                    il.Append(next);
+                }
+                Named("Horizontal", () => { il.Emit(OpCodes.Ldc_I4_0); il.Emit(OpCodes.Call, padAxisM); il.Emit(OpCodes.Ret); });
+                Named("Vertical", () => { il.Emit(OpCodes.Ldc_I4_1); il.Emit(OpCodes.Call, padAxisM); il.Emit(OpCodes.Neg); il.Emit(OpCodes.Ret); });
+                for (int axn = 10; axn >= 1; axn--)
+                {
+                    foreach (var suffix in new[] { "Axis " + axn, "Axis" + axn })
+                    {
+                        var next = il.Create(OpCodes.Nop);
+                        il.Emit(OpCodes.Ldarg_0); il.Emit(OpCodes.Ldstr, suffix); il.Emit(OpCodes.Callvirt, strEndsWith); il.Emit(OpCodes.Brfalse, next);
+                        il.Emit(OpCodes.Ldc_I4, axn); il.Emit(OpCodes.Call, virtAxisByIndex); il.Emit(OpCodes.Ret);
+                        il.Append(next);
+                    }
+                }
+                il.Emit(OpCodes.Ldc_R4, 0f); il.Emit(OpCodes.Ret);
+            }
+            var pairs = new List<(MethodReference, MethodDefinition)>();
+            MethodDefinition? KeyShim(string name, MethodReference? orig, MethodDefinition virtKey)
+            {
+                if (orig == null) return null;
+                var shim = Helper(name, mod.TypeSystem.Boolean, orig.Parameters[0].ParameterType);
+                var il = shim.Body.GetILProcessor();
+                var origV = new VariableDefinition(mod.TypeSystem.Boolean); var kv = new VariableDefinition(mod.TypeSystem.Int32);
+                shim.Body.Variables.Add(origV); shim.Body.Variables.Add(kv);
+                var trueLbl = il.Create(OpCodes.Ldc_I4_1);
+                var falseLbl = il.Create(OpCodes.Ldc_I4_0);
+                var retOrig = il.Create(OpCodes.Ldloc, origV);
+                il.Emit(OpCodes.Ldarg_0); il.Emit(OpCodes.Call, virtKey); il.Emit(OpCodes.Brtrue, trueLbl);
+                il.Emit(OpCodes.Ldarg_0); il.Emit(OpCodes.Call, orig); il.Emit(OpCodes.Stloc, origV);
+                if (padKeys)
+                {
+                    var held = new MethodReference("GetKey", mod.TypeSystem.Boolean, orig.DeclaringType);
+                    held.Parameters.Add(new ParameterDefinition(orig.Parameters[0].ParameterType));
+                    var loop = il.Create(OpCodes.Ldloc, kv);
+                    il.Emit(OpCodes.Ldloc, origV); il.Emit(OpCodes.Brfalse, retOrig);
+                    il.Emit(OpCodes.Ldarg_0); il.Emit(OpCodes.Ldc_I4, 323); il.Emit(OpCodes.Bge, retOrig);
+                    il.Emit(OpCodes.Ldc_I4, 330); il.Emit(OpCodes.Stloc, kv);
+                    il.Append(loop);
+                    il.Emit(OpCodes.Ldloc, kv); il.Emit(OpCodes.Conv_U4); il.Emit(OpCodes.Call, held); il.Emit(OpCodes.Brtrue, falseLbl);
+                    il.Emit(OpCodes.Ldloc, kv); il.Emit(OpCodes.Ldc_I4_1); il.Emit(OpCodes.Add); il.Emit(OpCodes.Stloc, kv);
+                    il.Emit(OpCodes.Ldloc, kv); il.Emit(OpCodes.Ldc_I4, 350); il.Emit(OpCodes.Blt, loop);
+                    il.Emit(OpCodes.Call, virtAny); il.Emit(OpCodes.Brtrue, falseLbl);
+                }
+                il.Append(retOrig); il.Emit(OpCodes.Ret);
+                il.Append(trueLbl); il.Emit(OpCodes.Ret);
+                il.Append(falseLbl); il.Emit(OpCodes.Ret);
+                pairs.Add((orig, shim));
+                return shim;
+            }
+            KeyShim("GetKey", origGetKey, virtKeyLevel);
+            KeyShim("GetKeyDown", origGetKeyDown, virtKeyDown);
+            KeyShim("GetKeyUp", origGetKeyUp, virtKeyUp);
+            MethodDefinition? AxisShim(string name, MethodReference? orig)
+            {
+                if (orig == null) return null;
+                var shim = Helper(name, mod.TypeSystem.Single, mod.TypeSystem.String);
+                var il = shim.Body.GetILProcessor();
+                var absM = mod.ImportReference(Corlib("System", "Math").Methods.First(x => x.Name == "Abs" && x.Parameters.Count == 1 && x.Parameters[0].ParameterType.FullName == "System.Single"));
+                var origV = new VariableDefinition(mod.TypeSystem.Single); var virtV = new VariableDefinition(mod.TypeSystem.Single);
+                shim.Body.Variables.Add(origV); shim.Body.Variables.Add(virtV);
+                var virtWins = il.Create(OpCodes.Ldloc, virtV);
+                il.Emit(OpCodes.Ldarg_0); il.Emit(OpCodes.Call, orig); il.Emit(OpCodes.Stloc, origV);
+                il.Emit(OpCodes.Ldarg_0); il.Emit(OpCodes.Call, virtAxis); il.Emit(OpCodes.Stloc, virtV);
+                il.Emit(OpCodes.Ldloc, virtV); il.Emit(OpCodes.Call, absM); il.Emit(OpCodes.Ldloc, origV); il.Emit(OpCodes.Call, absM); il.Emit(OpCodes.Bgt, virtWins);
+                il.Emit(OpCodes.Ldloc, origV); il.Emit(OpCodes.Ret);
+                il.Append(virtWins); il.Emit(OpCodes.Ret);
+                pairs.Add((orig, shim));
+                return shim;
+            }
+            AxisShim("GetAxis", origGetAxis);
+            AxisShim("GetAxisRaw", origGetAxisRaw);
+            if (origNames != null)
+            {
+                var shim = Helper("GetJoystickNames", new ArrayType(mod.TypeSystem.String));
+                var il = shim.Body.GetILProcessor();
+                var origV = new VariableDefinition(new ArrayType(mod.TypeSystem.String));
+                var lenV = new VariableDefinition(mod.TypeSystem.Int32); var iV = new VariableDefinition(mod.TypeSystem.Int32);
+                var resV = new VariableDefinition(new ArrayType(mod.TypeSystem.String));
+                shim.Body.Variables.Add(origV); shim.Body.Variables.Add(lenV); shim.Body.Variables.Add(iV); shim.Body.Variables.Add(resV);
+                var retOrig = il.Create(OpCodes.Ldloc, origV);
+                var addVirt = il.Create(OpCodes.Nop);
+                var loop = il.Create(OpCodes.Ldloc, iV);
+                var arrayCopy = mod.ImportReference(Corlib("System", "Array").Methods.First(x => x.Name == "Copy" && x.Parameters.Count == 3));
+                il.Emit(OpCodes.Call, origNames); il.Emit(OpCodes.Stloc, origV);
+                il.Emit(OpCodes.Call, padConnectedM); il.Emit(OpCodes.Brfalse, retOrig);
+                il.Emit(OpCodes.Ldloc, origV); il.Emit(OpCodes.Ldlen); il.Emit(OpCodes.Conv_I4); il.Emit(OpCodes.Stloc, lenV);
+                il.Emit(OpCodes.Ldc_I4_0); il.Emit(OpCodes.Stloc, iV);
+                il.Append(loop);
+                il.Emit(OpCodes.Ldloc, iV); il.Emit(OpCodes.Ldloc, lenV); il.Emit(OpCodes.Bge, addVirt);
+                il.Emit(OpCodes.Ldloc, origV); il.Emit(OpCodes.Ldloc, iV); il.Emit(OpCodes.Ldelem_Ref); il.Emit(OpCodes.Ldstr, "Xbox 360 Controller"); il.Emit(OpCodes.Call, strEquals); il.Emit(OpCodes.Brtrue, retOrig);
+                il.Emit(OpCodes.Ldloc, iV); il.Emit(OpCodes.Ldc_I4_1); il.Emit(OpCodes.Add); il.Emit(OpCodes.Stloc, iV); il.Emit(OpCodes.Br, loop);
+                il.Append(addVirt);
+                il.Emit(OpCodes.Ldloc, lenV); il.Emit(OpCodes.Ldc_I4_1); il.Emit(OpCodes.Add); il.Emit(OpCodes.Newarr, mod.TypeSystem.String); il.Emit(OpCodes.Stloc, resV);
+                il.Emit(OpCodes.Ldloc, origV); il.Emit(OpCodes.Ldloc, resV); il.Emit(OpCodes.Ldloc, lenV); il.Emit(OpCodes.Call, arrayCopy);
+                il.Emit(OpCodes.Ldloc, resV); il.Emit(OpCodes.Ldloc, lenV); il.Emit(OpCodes.Ldstr, "Xbox 360 Controller"); il.Emit(OpCodes.Stelem_Ref);
+                il.Emit(OpCodes.Ldloc, resV); il.Emit(OpCodes.Ret);
+                il.Append(retOrig); il.Emit(OpCodes.Ret);
+                pairs.Add((origNames, shim));
+            }
+            foreach (var t in mod.GetTypes()) if (t != host) foreach (var mm in t.Methods.Where(x => x.HasBody))
+                foreach (var i in mm.Body.Instructions)
+                    if (i.Operand is MethodReference r)
+                        foreach (var (o, s) in pairs) if (r.FullName == o.FullName) { i.Operand = s; n++; break; }
+        }
+    }
     // Screen.SetResolution with a portrait size (from that list, or saved in the game's settings): swap it to landscape.
     var setResCalls = mod.GetTypes().SelectMany(t => t.Methods).Where(x => x.HasBody).SelectMany(x => x.Body.Instructions)
         .Select(i => i.Operand as MethodReference).Where(r => r != null && r.DeclaringType.FullName == "UnityEngine.Screen" && r.Name == "SetResolution")

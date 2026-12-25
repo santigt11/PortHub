@@ -65,6 +65,8 @@ class UnityBuilder(
     private val mono64Runtime6000 get() = File(context.applicationInfo.nativeLibraryDir, "libmonobdwgc-6000.so")
     private val mono64PosixHelper get() = File(context.applicationInfo.nativeLibraryDir, "libMonoPosixHelper.so")
     private val mono64Native get() = File(context.applicationInfo.nativeLibraryDir, "libmono-native.so")
+    /** Native getters onto the canonical virtual Xbox pad (dev.porthub.touch.VirtualXboxPad), for the managed pad shims. */
+    private val virtPadLib get() = File(context.applicationInfo.nativeLibraryDir, "libporthub_virtpad.so")
     private val fmodShim get() = File(context.applicationInfo.nativeLibraryDir, "libfmodshim.so")
     /** Proxy Vulkan de PortHub, sus hooks de AdrenoTools y el cargador JNI, para [UnitySpec.drivers]. */
     private val vkProxy get() = File(context.applicationInfo.nativeLibraryDir, "libporthub_vkproxy.so")
@@ -140,7 +142,8 @@ class UnityBuilder(
                 put("PATCH_STREAMING", streaming.path)
                 put("PATCH_PERSISTENT", saves.path)
                 if (spec.akplayer) put("PATCH_AKPLAYER", assetFile("PortHub.AkPlayer.dll").path)
-                if (spec.androidInput) put("PATCH_ANDROID_INPUT", assetFile("PortHub.AndroidInput.dll").path)
+                if (spec.androidInput || File(game, "Managed/Unity.InputSystem.dll").isFile) put("PATCH_ANDROID_INPUT", assetFile("PortHub.AndroidInput.dll").path)
+                if (recipe.touch) put("PATCH_VIRTPAD", "1")
                 if (spec.replace.isNotEmpty()) put("PATCH_REPLACE", spec.replace.joinToString(",") { assetFile(it).path })
                 if (spec.dataPathInShared) put("PATCH_DATAPATH", streaming.parentFile!!.path)
                 spec.frameRate?.let { put("PATCH_FPS", it.toString()) }
@@ -157,6 +160,10 @@ class UnityBuilder(
                 convertShaders(gles3Files(data, spec.gles3), File(work, "shaders"), "Converting the game's shaders", progress)
             }
             val engine = spec.player.libs.associate { File(it).name to File(player, it) }.toMutableMap()
+            if (recipe.touch) {
+                check(virtPadLib.exists()) { "This PortHub build doesn't include libporthub_virtpad.so (arm64 devices only)" }
+                engine["libporthub_virtpad.so"] = virtPadLib
+            }
             if (spec.player.patchLibunity) {
                 val libunity = File(work, "libunity.so")
                 run("libunity", File(player, LIBS + "libunity.so").path, libunity.path)
@@ -256,6 +263,7 @@ class UnityBuilder(
         val tools = buildList {
             add(bridge); add(runtime); add(tool); add(pmuTool)
             addAll(runtimeExtras)
+            if (recipe.touch) add(virtPadLib)
             if (mono.fmod) add(fmodShim)
             if (patcher != null) add(patcher)
             addAll(vkFiles(spec))
@@ -504,7 +512,8 @@ class UnityBuilder(
                     // Blasphemous crea carpetas bajo Application.dataPath (DLCManager): en Android ese camino es la APK,
                     // así que se redirige a la carpeta del juego en almacenamiento compartido.
                     if (spec.dataPathInShared) put("PATCH_DATAPATH", streaming.parentFile!!.path)
-                    if (spec.androidInput) put("PATCH_ANDROID_INPUT", assetFile("PortHub.AndroidInput.dll").path)
+                    if (spec.androidInput || File(appManaged, "Unity.InputSystem.dll").isFile) put("PATCH_ANDROID_INPUT", assetFile("PortHub.AndroidInput.dll").path)
+                    if (recipe.touch) put("PATCH_VIRTPAD", "1")
                     if (spec.replace.isNotEmpty()) put("PATCH_REPLACE", spec.replace.joinToString(",") { assetFile(it).path })
                     spec.frameRate?.let { put("PATCH_FPS", it.toString()) }
                     if (spec.resolutions.isNotEmpty()) put("PATCH_RESOLUTIONS", spec.resolutions.joinToString(","))
@@ -619,6 +628,7 @@ class UnityBuilder(
                 engine["libmonobdwgc-2.0.so"] = runtime
                 for (f in runtimeExtras) engine[f.name] = f
                 if (mono.fmod) engine["libfmodshim.so"] = fmodShim
+                if (recipe.touch) engine["libporthub_virtpad.so"] = virtPadLib
                 if (spec.drivers) {
                     engine["libvulkan.so"] = vkProxy
                     engine["libhook_impl.so"] = vkHookImpl
@@ -942,6 +952,7 @@ class UnityBuilder(
             "inlineTextures=${!mono.noInlineTextures}",
             "verify=${!mono.noVerify}",
             "tool=${tool.length()}",
+            "virtpad=${if (recipe.touch) virtPadLib.length() else 0}",
             "mono64=${bridge.length()}",
             "runtime=${runtime.length()}",
             if (unity6) "runtimeExtras=${mono64PosixHelper.length()}:${mono64Native.length()}" else null,

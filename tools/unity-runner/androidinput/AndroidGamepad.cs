@@ -5,6 +5,8 @@
 // This registers a Gamepad layout that reads the player's Android controller state: a 'AGC ' block of key bits
 // indexed by Android key code (7 uints), followed by 48 floats indexed by Android motion axis.
 // The patcher calls Register() at the end of InputSystem.PerformDefaultPluginInitialization.
+using System;
+using System.Runtime.InteropServices;
 using System.Text.RegularExpressions;
 using UnityEngine;
 using UnityEngine.InputSystem;
@@ -63,6 +65,15 @@ namespace PortHub.AndroidInput
 
         static bool s_Registered;
 
+        // The canonical virtual Xbox pad (dev.porthub.touch.VirtualXboxPad), published by PortHub's touch
+        // overlay and read natively by libporthub_virtpad. PORTHUB_VIRTPAD=1 is set by the template when
+        // the game was built with touch controls.
+        [DllImport("porthub_virtpad")] static extern int porthub_pad_buttons();
+        [DllImport("porthub_virtpad")] static extern float porthub_pad_axis(int i);
+        [DllImport("porthub_virtpad")] static extern int porthub_pad_connected();
+
+        static InputDevice s_virtualPad;
+
         public static void Register()
         {
             if (s_Registered || Application.platform != RuntimePlatform.Android) return;
@@ -71,6 +82,59 @@ namespace PortHub.AndroidInput
             InputSystem.RegisterLayout(HatJson, HatLayout);
             InputSystem.RegisterLayout(Json, Layout,
                 new InputDeviceMatcher().WithInterface("Android").WithDeviceClass("AndroidGameController"));
+            if (Environment.GetEnvironmentVariable("PORTHUB_VIRTPAD") != "1") return;
+            try
+            {
+                s_virtualPad = CreateVirtualDevice();
+                InputSystem.onBeforeUpdate += QueueVirtualState;
+                Debug.Log("[PortHub] virtual Xbox pad created");
+            }
+            catch (Exception e) { Debug.LogWarning("[PortHub] virtual pad not created: " + e.Message); }
+        }
+
+        static InputDevice CreateVirtualDevice()
+        {
+            try { return InputSystem.AddDevice<Gamepad>("Xbox 360 Controller"); }
+            catch (Exception) { return InputSystem.AddDevice("Gamepad", "Xbox 360 Controller"); }
+        }
+
+        static bool Bit(int n) { return (porthub_pad_buttons() & (1 << n)) != 0; }
+
+        static void QueueVirtualState()
+        {
+            try { QueueVirtualStateCore(); }
+            catch (Exception) { /* an Input System without the expected signatures must not break its update loop */ }
+        }
+
+        static void QueueVirtualStateCore()
+        {
+            if (s_virtualPad == null || porthub_pad_connected() == 0) return;
+            // GamepadState.buttons bitfield (from its InputControl attributes): dpad 0-3 (up/down/left/right),
+            // North 4, East 5, South 6, West 7, stick presses 8/9, shoulders 10/11, Start 12, Select 13.
+            uint buttons = 0;
+            if (Bit(0)) buttons |= 1u << 6;    // A / South
+            if (Bit(1)) buttons |= 1u << 5;    // B / East
+            if (Bit(2)) buttons |= 1u << 7;    // X / West
+            if (Bit(3)) buttons |= 1u << 4;    // Y / North
+            if (Bit(4)) buttons |= 1u << 13;   // Select
+            if (Bit(6)) buttons |= 1u << 12;   // Start
+            if (Bit(7)) buttons |= 1u << 8;    // L3
+            if (Bit(8)) buttons |= 1u << 9;    // R3
+            if (Bit(9)) buttons |= 1u << 10;   // LB
+            if (Bit(10)) buttons |= 1u << 11;  // RB
+            if (Bit(11)) buttons |= 1u << 0;   // D-pad up
+            if (Bit(12)) buttons |= 1u << 1;   // D-pad down
+            if (Bit(13)) buttons |= 1u << 2;   // D-pad left
+            if (Bit(14)) buttons |= 1u << 3;   // D-pad right
+            var state = new GamepadState
+            {
+                buttons = buttons,
+                leftTrigger = porthub_pad_axis(4), rightTrigger = porthub_pad_axis(5),
+                // Android stick Y points down; the Gamepad layout wants up positive.
+                leftStick = new Vector2(porthub_pad_axis(0), -porthub_pad_axis(1)),
+                rightStick = new Vector2(porthub_pad_axis(2), -porthub_pad_axis(3)),
+            };
+            InputSystem.QueueStateEvent(s_virtualPad, state, -1.0);
         }
 
         static string FindLayout(ref InputDeviceDescription description, string matchedLayout,

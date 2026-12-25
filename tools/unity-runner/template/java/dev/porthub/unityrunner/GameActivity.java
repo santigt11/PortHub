@@ -34,6 +34,7 @@ import com.unity3d.player.UnityPlayer;
 import dev.porthub.bridge.BridgeProvider;
 import dev.porthub.bridge.Starts;
 import dev.porthub.touch.TouchOverlay;
+import dev.porthub.touch.VirtualXboxPad;
 
 /**
  * PortHub's activity for a game run on Unity's Android player. It hosts Unity's UnityPlayer view and passes it the
@@ -220,6 +221,12 @@ public class GameActivity extends Activity {
         }
         seedPlayerPrefs(property("prefs"));
         if ("on".equals(property("fmod"))) loadFmod();
+        // The canonical virtual Xbox pad (dev.porthub.touch.VirtualXboxPad) for the managed pad shims and the
+        // Input System bridge; without the library they simply see no virtual pad.
+        if ("on".equals(property("touch"))) {
+            try { System.loadLibrary("porthub_virtpad"); } catch (Throwable t) { Log.w("PortHub", "virtpad unavailable", t); }
+            try { android.system.Os.setenv("PORTHUB_VIRTPAD", "1", true); } catch (Throwable ignored) { }
+        }
         player23 = newPlayer2023();
         if (player23 != null) {
             modern = true;
@@ -236,7 +243,8 @@ public class GameActivity extends Activity {
         view.requestFocus();
         if (touch == null && "on".equals(property("touch"))) {
             touch = new TouchOverlay(this, BridgeProvider.property(this, "host"), new TouchOverlay.Backend() {
-                @Override public void pad(int b, float[] a) { onPad(b, a); }
+                // Phase 1: TouchOverlay already published the canonical Xbox state; read it back from there.
+                @Override public void pad(int b, float[] a) { VirtualXboxPad.Snapshot s = VirtualXboxPad.snapshot(); onPad(s.buttons, s.axes); }
                 @Override public void touch(float x, float y, boolean down) { onTouch(x, y, down); }
                 @Override public void suspend(boolean on) { onSuspend(on); }
                 @Override public void exit() { Starts.ok(GameActivity.this); finishAndRemoveTask(); }
