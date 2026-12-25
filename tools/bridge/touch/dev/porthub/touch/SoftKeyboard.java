@@ -29,6 +29,8 @@ public final class SoftKeyboard {
         void key(int keyCode, boolean down);
         /** The keyboard's Done/Send/Go/Search action was pressed. */
         default void done() { }
+        /** The keyboard came up, or went away however it was dismissed. Lets the caller hide the touch controls while writing. */
+        default void typing(boolean on) { }
     }
 
     private final Activity activity;
@@ -37,6 +39,8 @@ public final class SoftKeyboard {
     private EditText field;
     private boolean active;
     private boolean resetting;
+    /** The IME was actually seen on screen for this show(), so its later disappearance means "dismissed". */
+    private boolean imeSeen;
     private String last = "";
 
     public SoftKeyboard(Activity activity, Listener listener) {
@@ -48,8 +52,10 @@ public final class SoftKeyboard {
     /** Shows the keyboard for a text field, clearing what an earlier field left in the hidden field. */
     public void show() {
         active = true;
+        imeSeen = false;
         if (field == null) field = createField();
         reset();
+        listener.typing(true);
         field.setVisibility(View.VISIBLE);
         field.requestFocus();
         // Keep the game's surface at its size while the keyboard covers its bottom part.
@@ -69,13 +75,16 @@ public final class SoftKeyboard {
     /** Hides the keyboard. */
     public void hide() {
         if (!active && field == null) return;
+        boolean was = active;
         active = false;
+        imeSeen = false;
         if (field != null) {
             try { imm.hideSoftInputFromWindow(field.getWindowToken(), 0); } catch (RuntimeException ignored) { }
             field.setVisibility(View.GONE);
             field.clearFocus();
             reset();
         }
+        if (was) listener.typing(false);
     }
 
     /** Call when the activity goes away. */
@@ -131,6 +140,12 @@ public final class SoftKeyboard {
 
     private EditText createField() {
         EditText f = new EditText(activity) {
+            @Override public boolean onKeyPreIme(int keyCode, KeyEvent event) {
+                // Back dismisses the keyboard instead of the game: close our side too, so the touch controls come back.
+                if (active && keyCode == KeyEvent.KEYCODE_BACK && event.getAction() == KeyEvent.ACTION_DOWN) { hide(); return true; }
+                return super.onKeyPreIme(keyCode, event);
+            }
+
             @Override public InputConnection onCreateInputConnection(EditorInfo outAttrs) {
                 InputConnection base = super.onCreateInputConnection(outAttrs);
                 if (base == null) return null;
@@ -185,6 +200,14 @@ public final class SoftKeyboard {
         f.setFocusableInTouchMode(true);
         f.setVisibility(View.GONE);
         f.addTextChangedListener(watcher());
+        // Some keyboards dismiss themselves (gesture, its own down-arrow) without telling the editor. Watch the
+        // IME insets: once it had been up and is gone, treat that as hide() so listeners don't stay in "typing".
+        if (android.os.Build.VERSION.SDK_INT >= 30) f.setOnApplyWindowInsetsListener((v, insets) -> {
+            int ime = insets.getInsets(android.view.WindowInsets.Type.ime()).bottom;
+            if (active && ime > 0) imeSeen = true;
+            else if (active && imeSeen && ime == 0) hide();
+            return insets;
+        });
         ViewGroup root = (ViewGroup) activity.getWindow().getDecorView();
         root.addView(f, new ViewGroup.LayoutParams(1, 1));
         return f;

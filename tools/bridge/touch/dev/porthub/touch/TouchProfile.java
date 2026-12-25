@@ -34,8 +34,9 @@ public final class TouchProfile {
     private TouchProfile face(double x, double y) {
         return button("Y", x, y - 0.14).button("X", x - 0.065, y).button("B", x + 0.065, y).button("A", x, y + 0.14);
     }
-    private TouchProfile shoulders() { return button("L1", 0.07, 0.07).button("R1", 0.93, 0.07); }
-    private TouchProfile triggers() { return button("L2", 0.07, 0.2).button("R2", 0.93, 0.2); }
+    // Xbox order: the triggers (LT/RT) sit above the bumpers (LB/RB), like on the physical pad.
+    private TouchProfile shoulders() { return button("LB", 0.07, 0.2).button("RB", 0.93, 0.2); }
+    private TouchProfile triggers() { return button("LT", 0.07, 0.07).button("RT", 0.93, 0.07); }
     private TouchProfile menu() { return button("START", 0.58, 0.93).add(TouchControl.MENU, "MENU", 0.5, 0.07, 1); }
 
     /** The layouts PortHub comes with (V7 pages 35 and 36). The first is the recommended one. */
@@ -48,7 +49,7 @@ public final class TouchProfile {
         all.add(new TouchProfile("2D platformer").dpad(0.12, 0.72, 1.2).face(0.87, 0.68).shoulders().menu());
         all.add(new TouchProfile("Twin-stick").stick("LEFT", 0.13, 0.7, 1.25).stick("RIGHT", 0.87, 0.7, 1.25).shoulders().triggers()
             .button("A", 0.71, 0.88).button("B", 0.71, 0.68).menu());
-        TouchProfile racing = new TouchProfile("Racing").stick("LEFT", 0.13, 0.7, 1.15).button("L2", 0.72, 0.82).button("R2", 0.9, 0.82)
+        TouchProfile racing = new TouchProfile("Racing").stick("LEFT", 0.13, 0.7, 1.15).button("LT", 0.72, 0.82).button("RT", 0.9, 0.82)
             .button("A", 0.81, 0.55).button("B", 0.92, 0.55).shoulders().menu();
         for (TouchControl c : racing.controls) if (c.trigger() >= 0) c.size = 1.6f;
         all.add(racing);

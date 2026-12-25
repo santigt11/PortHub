@@ -94,7 +94,7 @@ public final class TouchEngine {
         return bits;
     }
 
-    /** Left x and y, right x and y from -1 to 1 (down is positive), then L2 and R2 from 0 to 1. */
+    /** Left x and y, right x and y from -1 to 1 (down is positive), then LT and RT from 0 to 1. */
     public float[] axes() {
         float[] a = new float[6];
         for (Held h : held.values()) {

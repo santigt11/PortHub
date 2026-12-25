@@ -50,6 +50,8 @@ public final class TouchOverlay implements InputManager.InputDeviceListener {
     private TouchView pad;
     private View panel;
     private TouchEdit edit;
+    /** True while the game's soft keyboard is up: the pad is gone from the screen and releases everything. */
+    private boolean typing;
 
     public TouchOverlay(Activity a, String host, Backend b) {
         activity = a; this.host = host; backend = b;
@@ -74,9 +76,11 @@ public final class TouchOverlay implements InputManager.InputDeviceListener {
             else pad.insets(cut.getSafeInsetLeft(), cut.getSafeInsetTop(), cut.getSafeInsetRight(), cut.getSafeInsetBottom());
             return insets;
         });
-        // Not focusable, so controller buttons keep going to the game.
+        // Not focusable, so controller buttons keep going to the game. FLAG_ALT_FOCUSABLE_IM keeps this panel
+        // below the soft keyboard instead of layered over it (a plain FLAG_NOT_FOCUSABLE window wins the
+        // z-order against the IME and swallows the touches meant for the keyboard).
         WindowManager.LayoutParams p = new WindowManager.LayoutParams(-1, -1, WindowManager.LayoutParams.TYPE_APPLICATION_PANEL,
-            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE | WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN | WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS
+            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE | WindowManager.LayoutParams.FLAG_ALT_FOCUSABLE_IM | WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN | WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS
                 | WindowManager.LayoutParams.FLAG_SPLIT_TOUCH | WindowManager.LayoutParams.FLAG_HARDWARE_ACCELERATED, PixelFormat.TRANSLUCENT);
         p.token = activity.getWindow().getDecorView().getWindowToken();
         if (Build.VERSION.SDK_INT >= 28) p.layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES;
@@ -101,10 +105,23 @@ public final class TouchOverlay implements InputManager.InputDeviceListener {
 
     private TouchSettings load() { TouchSettings s = TouchStore.load(activity); return s == null ? TouchSettings.standard() : s; }
 
+    /**
+     * The soft keyboard is up (or just went away). While typing, the whole pad leaves the screen, every held
+     * control is let go and the game gets no pad input, so nothing writes or taps behind the keyboard.
+     */
+    public void typing(boolean on) {
+        if (typing == on) return;
+        typing = on;
+        if (root == null) return;
+        if (on) { pad.release(); backend.suspend(true); }
+        else if (panel == null) backend.suspend(false);
+        refresh();
+    }
+
     /** Hidden altogether while a controller is connected, if the player wants that. An open menu stays. */
     private void refresh() {
         pad.onlyMenu(!settings.on && edit == null);
-        boolean hide = settings.hideWithPad && panel == null && padConnected(inputs);
+        boolean hide = typing || settings.hideWithPad && panel == null && padConnected(inputs);
         if (hide) pad.release();
         root.setVisibility(hide ? View.GONE : View.VISIBLE);
     }
