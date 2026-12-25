@@ -11,6 +11,7 @@
 #include <dirent.h>
 #include <errno.h>
 #include <fcntl.h>
+#include <sys/system_properties.h>
 #include <android/log.h>
 
 extern bx_import_t hades_crt[], hades_math[], hades_platform[], hades_jump[], hades_launch[];
@@ -382,8 +383,32 @@ int hades_probe(int argc, char **argv)
     else install_fps_files(root);
     setenv("BOX64_NOBANNER", "1", 1);
     setenv("BOX64_SHOWSEGV", "1", 1);
-    setenv("BOX64_DYNAREC_FASTNAN", "0", 1);
-    setenv("BOX64_DYNAREC_FASTROUND", "0", 1);
+    // Perfil Box64 experimental (apagado por defecto): debug.porthub.hades.box64=1|2.
+    // 1 = bloques mayores/avanzados y NaN/round rápidos; 2 = además PAUSE, SAFEFLAGS=0,
+    // SEP=2, WAIT=0 y atomics alineadas. Se lee una sola vez, antes de bx_init.
+    {
+        char prof[PROP_VALUE_MAX];
+        int nivel = __system_property_get("debug.porthub.hades.box64", prof) > 0 ? atoi(prof) : 0;
+        if (nivel >= 1) {
+            setenv("BOX64_DYNAREC_FORWARD", "1024", 1);
+            setenv("BOX64_DYNAREC_BIGBLOCK", "3", 1);
+            setenv("BOX64_DYNAREC_FASTNAN", "1", 1);
+            setenv("BOX64_DYNAREC_FASTROUND", "1", 1);
+            setenv("BOX64_DYNAREC_SEP", "1", 1);
+            setenv("BOX64_DYNACACHE_COMPRESS", "0", 1);
+        } else {
+            setenv("BOX64_DYNAREC_FASTNAN", "0", 1);
+            setenv("BOX64_DYNAREC_FASTROUND", "0", 1);
+        }
+        if (nivel >= 2) {
+            setenv("BOX64_DYNAREC_PAUSE", "1", 1);
+            setenv("BOX64_DYNAREC_SAFEFLAGS", "0", 1);
+            setenv("BOX64_DYNAREC_SEP", "2", 1);
+            setenv("BOX64_DYNAREC_WAIT", "0", 1);
+            setenv("BOX64_DYNAREC_ALIGNED_ATOMICS", "1", 1);
+        }
+        if (nivel > 0) fprintf(stderr, "[hades] perfil Box64 experimental nivel=%d\n", nivel);
+    }
     // DynaCache de Box64 en una carpeta privada y persistente: guarda las traducciones
     // ARM64 de Hades.exe/EngineWin64sv.dll para reutilizarlas en el siguiente arranque.
     setenv("BOX64_DYNACACHE", "1", 1);

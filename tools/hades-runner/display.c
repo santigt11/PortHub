@@ -182,6 +182,21 @@ static int peek_adaptive_on(void)
     if (on < 0) { char v[PROP_VALUE_MAX]; on = __system_property_get("debug.porthub.hades.peek", v) > 0 && v[0] == '1'; }
     return on;
 }
+// Sueño base de PeekMessageA en ms (defecto 1): debug.porthub.hades.peekms=2|4|8…
+// Subirlo recorta despertares (~543/s a 1 ms) a cambio de latencia de mensajes.
+static int peek_sleep_ms(void)
+{
+    static int ms = -1;
+    if (ms < 0) {
+        ms = 1;
+        char v[PROP_VALUE_MAX];
+        if (__system_property_get("debug.porthub.hades.peekms", v) > 0) {
+            int n = atoi(v);
+            if (n >= 0 && n <= 16) ms = n;
+        }
+    }
+    return ms;
+}
 static int peek(void)
 {
     if (!active && wndproc) {
@@ -203,11 +218,11 @@ static int peek(void)
         now_ns = (long long)ts.tv_sec * 1000000000LL + ts.tv_nsec;
     }
     __atomic_add_fetch(&peek_calls, 1, __ATOMIC_RELAXED);
-    int sleep_ms = 1;
+    int sleep_ms = peek_sleep_ms();
     if (peek_adaptive_on() && last_return_ns && now_ns && now_ns - last_return_ns >= 250000LL) sleep_ms = 0;
     if (sleep_ms) {
         long long t0 = diag ? now_ns : 0;
-        usleep(1000);
+        usleep((useconds_t)sleep_ms * 1000);
         if (diag) {
             struct timespec ts; clock_gettime(CLOCK_MONOTONIC, &ts);
             long long done = (long long)ts.tv_sec * 1000000000LL + ts.tv_nsec;

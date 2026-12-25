@@ -854,7 +854,35 @@ static void diag_snapshot(void)
             fclose(mf);
         }
         DIAG_LOG("MEM rssKB=%ld pssKB=%ld swapKB=%ld anonKB=%ld dirtyKB=%ld", mrss, mpss, mswap, manon, mdirty);
+        // Agregado por tipo de mapping: anónimo (heap/motor+JIT), fichero y ejecutable (JIT).
+        long anon_rss = 0, file_rss = 0, exec_rss = 0, nmap = 0, cur_rss = 0;
+        int cur_exec = 0, cur_file = 0;
+        FILE *sf = fopen("/proc/self/smaps", "r");
+        if (sf) {
+            while (fgets(buf, sizeof buf, sf)) {
+                if (buf[0] >= '0' && buf[0] <= '9' && strchr(buf, 'p')) {
+                    // Cabecera "inicio-fin perms … ruta": cerrar el mapping anterior.
+                    if (nmap) {
+                        if (cur_exec) exec_rss += cur_rss;
+                        else if (cur_file) file_rss += cur_rss;
+                        else anon_rss += cur_rss;
+                    }
+                    nmap++; cur_rss = 0;
+                    cur_exec = strstr(buf, " rwxp") || strstr(buf, " r-xp") || strstr(buf, " -xp");
+                    cur_file = strchr(buf, '/') != NULL;
+                } else if (sscanf(buf, "Rss: %ld", &v) == 1) cur_rss = v;
+            }
+            if (nmap) {
+                if (cur_exec) exec_rss += cur_rss;
+                else if (cur_file) file_rss += cur_rss;
+                else anon_rss += cur_rss;
+            }
+            fclose(sf);
+        }
+        DIAG_LOG("SMAPS n=%ld anonKB=%ld fileKB=%ld execKB=%ld", nmap, anon_rss, file_rss, exec_rss);
     }
+    // Nota: no hay malloc_trim en bionic, así que no se intenta recortar el heap desde
+    // el runner; el detalle SMAPS de arriba sirve para decidir otra palanca si aparece.
 }
 
 static void copy_to_image(VkCommandBuffer cmd, VkBuffer src, VkImage dst, VkImageLayout layout,
@@ -930,12 +958,16 @@ static VkResult present(VkQueue q, const VkPresentInfoKHR *info)
     }
     int limit = hades_fps_limit_now();
     display_set_frame_rate(limit);
+    // Experimento de ritmo (apagado por defecto): debug.porthub.hades.pacer=vsync omite el
+    // sueño software y deja el ritmo al FIFO/vsync de Vulkan (con setFrameRate ya pedido).
+    static int pacer_vsync = -1;
+    if (pacer_vsync < 0) { char v[PROP_VALUE_MAX]; pacer_vsync = __system_property_get("debug.porthub.hades.pacer", v) > 0 && !strcmp(v, "vsync"); }
     static struct timespec next;
     if (limit > 0) {
         struct timespec now;
         clock_gettime(CLOCK_MONOTONIC, &now);
         if (!next.tv_sec && !next.tv_nsec) next = now;
-        if (now.tv_sec < next.tv_sec || (now.tv_sec == next.tv_sec && now.tv_nsec < next.tv_nsec)) {
+        if (!pacer_vsync && (now.tv_sec < next.tv_sec || (now.tv_sec == next.tv_sec && now.tv_nsec < next.tv_nsec))) {
             long long ts = mono_ns();
             clock_nanosleep(CLOCK_MONOTONIC, TIMER_ABSTIME, &next, NULL);
             sleep_ns = mono_ns() - ts;
