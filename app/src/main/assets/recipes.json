@@ -5452,6 +5452,11 @@
           21,
           11
         ],
+        "unityArgs": "-job-worker-count 2",
+        "env": [
+          "UA_MONO64_GC_SLICE=3"
+        ],
+        "skipBlockingGc": true,
         "streaming": true,
         "mono64": {
           "assets": "silksong",
