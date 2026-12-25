@@ -14,10 +14,11 @@ static void *open_up(void *vm_) {
     jmethodID get = c ? (*e)->GetStaticMethodID(e, c, "getRuntime", "()Ldalvik/system/VMRuntime;") : NULL;
     jmethodID set = get ? (*e)->GetMethodID(e, c, "setHiddenApiExemptions", "([Ljava/lang/String;)V") : NULL;
     if (set) {
-        const char *names[] = { "Landroid/hardware/input/InputManager", "Landroid/view/InputDevice" };
+        const char *names[] = { "Landroid/hardware/input/InputManager", "Landroid/hardware/input/InputManagerGlobal",
+            "Landroid/hardware/input/InputDeviceIdentifier", "Landroid/view/InputDevice" };
         jobject runtime = (*e)->CallStaticObjectMethod(e, c, get);
-        jobjectArray a = (*e)->NewObjectArray(e, 2, (*e)->FindClass(e, "java/lang/String"), NULL);
-        for (int i = 0; i < 2; i++) (*e)->SetObjectArrayElement(e, a, i, (*e)->NewStringUTF(e, names[i]));
+        jobjectArray a = (*e)->NewObjectArray(e, 4, (*e)->FindClass(e, "java/lang/String"), NULL);
+        for (int i = 0; i < 4; i++) (*e)->SetObjectArrayElement(e, a, i, (*e)->NewStringUTF(e, names[i]));
         (*e)->CallVoidMethod(e, runtime, set, a);
     }
     if ((*e)->ExceptionCheck(e)) (*e)->ExceptionClear(e);   /* VirtualPad.java then finds out and says so */

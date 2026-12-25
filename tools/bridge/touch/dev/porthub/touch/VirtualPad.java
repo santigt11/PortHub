@@ -43,6 +43,7 @@ public final class VirtualPad {
     /** What Android keeps its devices in, or null if it can't be reached: then only a real controller's events work. */
     private Object manager;
     private SparseArray<InputDevice> devices;
+    private Field lock;
     private boolean on;
     private int device = ID;
 
@@ -85,9 +86,7 @@ public final class VirtualPad {
         if (devices == null) return;
         boolean want = on && real < 0;
         try {
-            Field lock = manager.getClass().getDeclaredField("mInputDevicesLock");
-            lock.setAccessible(true);
-            synchronized (lock.get(manager)) {
+            synchronized (lock().get(manager)) {
                 boolean have = devices.get(ID) != null;
                 if (want == have) return;
                 if (want) devices.put(ID, make()); else devices.remove(ID);
@@ -97,7 +96,21 @@ public final class VirtualPad {
                 tell.invoke(manager, want ? 1 : 2, ID);
             }
             Log.i(TAG, "Touch controls: controller " + (want ? "added" : "removed"));
-        } catch (Throwable t) { Log.w(TAG, "Touch controls: no controller for the game", t); devices = null; }
+        } catch (Throwable t) { Log.w(TAG, "Touch controls: no controller for the game", t); devices = null; lock = null; }
+    }
+
+    /** Android 13 and earlier lock InputManager's list with mInputDevicesLock; 14 and later use InputManagerGlobal's listener list. */
+    private Field lock() throws NoSuchFieldException {
+        if (lock != null) return lock;
+        NoSuchFieldException missing = null;
+        for (String name : new String[] { "mInputDevicesLock", "mInputDeviceListeners" }) {
+            try {
+                Field f = manager.getClass().getDeclaredField(name);
+                f.setAccessible(true);
+                return lock = f;
+            } catch (NoSuchFieldException e) { if (missing == null) missing = e; }
+        }
+        throw missing;
     }
 
     private int realPad() {
@@ -113,7 +126,11 @@ public final class VirtualPad {
         InputDevice d;
         try {
             InputDevice from = inputs.getInputDevice(-1);
-            if (from == null) from = devices.valueAt(0);
+            if (from == null) for (int id : inputs.getInputDeviceIds()) {
+                from = inputs.getInputDevice(id);
+                if (from != null) break;
+            }
+            if (from == null) throw new ReflectiveOperationException("No input device to copy");
             from.writeToParcel(p, 0);
             p.setDataPosition(0);
             d = InputDevice.CREATOR.createFromParcel(p);
