@@ -129,6 +129,7 @@ internal fun tasks(
             paused += Task(r.name, if (r.step == SetupStep.PREFLIGHT) "Paused before its download" else "Paused while ${r.step.doing}", game, resume = { actions.resume(game, recipe) }, cancel = { actions.drop(recipe) })
         }
         if (r.step == SetupStep.PREFLIGHT && r.status != SetupStatus.INTERRUPTED) continue
+        if (r.overtakenBy(records.values) { jobs["setup:$it"]?.running == true }) continue
         // One the player cancelled isn't brought up again.
         if (r.status == SetupStatus.INTERRUPTED) attention += Task(r.name, "PortHub closed while ${r.step.doing}. It can carry on from there.", byKey[r.game]?.first)
         else if (r.status == SetupStatus.STOPPED && r.error != null) attention += Task(r.name, "Setup stopped: ${r.error}", byKey[r.game]?.first)

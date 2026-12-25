@@ -199,13 +199,13 @@ PortHub's folder by itself (asking once for All files access):
 | System Shock EE | [system-shock-android](https://github.com/PepePondo/system-shock-android) | |
 | FTL | [pocket-wormhole](https://github.com/PepePondo/pocket-wormhole) | |
 | Red Alert 2 | [ra2-engine](https://github.com/PepePondo/ra2-engine) | |
-| Alabaster Dawn | [alabaster-android](https://github.com/PepePondo/alabaster-android) | |
+| Alabaster Dawn, CrossCode | [alabaster-android](https://github.com/PepePondo/alabaster-android) | |
 | Jedi Knight: Dark Forces II | [OpenJKDF2](https://github.com/PepePondo/OpenJKDF2) | |
 | SimGolf (GOG) | [opensgolf](https://github.com/PepePondo/opensgolf) | |
 | Plants vs. Zombies | [PvZ-Portable](https://github.com/PepePondo/PvZ-Portable) | |
 | Kingdoms of Amalur | [open-amalur-android](https://github.com/PepePondo/open-amalur-android) | Plays the game in place, and takes the engine from the official Open Amalur release on first start, so the fork never ships it. |
 | Slay the Spire 2 | [Sts2MobileLauncher](https://github.com/PepePondo/Sts2MobileLauncher) | Imports the files PortHub copied and starts straight into the game. Includes an optional mod, off at first, that keeps the Early Access notice inside its panel (`tools/sts2-disclaimer-fit`). |
-| Axiom Verge, Cobalt Core, Celeste (alternative) | [RotatingartLauncher](https://github.com/PepePondo/RotatingartLauncher) | Takes the game from PortHub's ZIP and starts it straight away, skipping the launcher's own screens. Runs FNA games on Mono with a stand-in Steam API and a controller touch layout. Cobalt Core gets FMOD fetched on first launch, plus our own stand-ins for the parts it needs. Celeste doesn't start on some devices. |
+| Axiom Verge, Cobalt Core, Celeste (alternative), Terraria with tModLoader | [RotatingartLauncher](https://github.com/PepePondo/RotatingartLauncher) | Takes the game from PortHub's ZIP and starts it straight away, skipping the launcher's own screens. Runs FNA games on Mono with a stand-in Steam API and a controller touch layout. Cobalt Core gets FMOD fetched on first launch, plus our own stand-ins for the parts it needs. Celeste doesn't start on some devices. |
 | Fields of Mistria | [fields-of-mistria-android](https://github.com/PepePondo/fields-of-mistria-android) | Keeps saves where PortHub can reach them, so Steam saves can be downloaded. |
 | Undertale, DELTARUNE, VA-11 HALL-A, Boneraiser Minions, 12 is Better Than 6, Risk of Rain, DEADBOLT | [Butterscotch](https://github.com/PepePondo/Butterscotch) | A GameMaker runner. Adds functions these games need, touch controls per game, and a controller that can act as keyboard and mouse. |
 | Gravity Circuit | [love-android](https://github.com/PepePondo/love-android) | A LÖVE runner that opens the `.love` PortHub pulls out of the Windows `.exe`, with touch controls that hide when a controller is used. |
@@ -267,7 +267,7 @@ PortHub never downloads console games, ROMs or keys. You bring dumps of games yo
 
 ## Recipes
 
-`app/src/main/assets/recipes.json` has 128 hand-written recipes (108 store games, 20 console). Games with a catalog
+`app/src/main/assets/recipes.json` has 159 hand-written recipes (139 store games, 20 console). Games with a catalog
 match but no recipe get a generic one: install the listed APK and copy the game to `Internal storage/PortHub/<game>`.
 Steam games match recipes by app id, GOG and Epic by title (`game`, `aliases`). Store games never get a port made
 from a console release only; their page points to the Consoles tab.
@@ -287,6 +287,8 @@ from a console release only; their page points to the Consoles tab.
 | `portSteps` | Steps left inside the port, with its own button names. Any steps make the recipe Semi-auto. |
 | `primary` | `true` leads the game page even if Semi-auto, `false` folds a 1-Click installer away. |
 | `experimental`, `unavailable` | A warning badge; or why it can't be set up (shown instead of the steps, with a link). |
+| `androidApp` | The game's official Android version, by its Google Play package name. Open the page first: same game, same maker. |
+| `storeLinks` | Shop pages that can't be worked out: `[{ "store": "itch", "url": "https://..." }]`, with `gog`, `itch`, `amazon`, `google_play` or `site`. Only the game's own page, opened and checked. Steam comes from `steamAppIds`; GOG and itch.io pages from `store_links.json`, which `python tools/store_links.py` checks and rewrites. Run it after adding a game. |
 | `backup` | Console ports: `system`, `n64Ids`, `sha1`, `titleIds`, `fileName`. |
 | `saves.upload` | Sync may also send the device's saves to Steam. Off by default. On for Enter the Gungeon, where a save sent from Android was loaded on a PC, and for Megabonk and Hades (Hades has no `saves`: it hands its files over itself), where the uploaded files reached a PC intact. |
 | `saves.gog`, `saves.gogUpload` | The same as `cloud` and `upload` for the GOG copy. GOG's folders are written the way Steam writes them (`GogCloudSaves.kt`), so `gog` is only needed when `cloud` has no root token. GOG uploads are off by default. On for Darkwood, whose files were sent and fetched back intact. |
@@ -334,7 +336,8 @@ PortHub updates itself (`AppUpdater.kt`): on start it checks this repo's latest 
 switchable in Settings) and offers to install it. For each release, raise `versionCode` and `versionName` in
 `app/build.gradle.kts`, tag it `v<versionName>` and attach the APK with `arm64` in its name
 (`PortHub-<version>-arm64.apk`). Drafts and pre-releases aren't offered.
-Release builds also need `-Pporthub.hadesAssets=<folder>` (see `tools/hades-runner`), or Hades I is left out of the APK.
+Release builds also need `-Pporthub.hadesAssets=<folder>` (see `tools/hades-runner`), or Hades I is left out of the APK,
+and `-Pporthub.reportsUrl=https://reports.needsome.space`, or PortHub can't send reports.
 
 | Path | What it does |
 | --- | --- |
@@ -351,7 +354,7 @@ PortHub has no analytics or tracking, and it never sends a report by itself. It 
 
 When you add your own copy of a game, PortHub compares it with the store's own list of files. For that it asks GOG for the game's public list, and Steam or Epic if you're signed in there and own the game. Your files and their checksums stay on your device.
 
-**Sending straight from PortHub is being tested and isn't in a released version yet.** Until then, you can share a report yourself or open a GitHub issue with it. This is how it works once it's in:
+Since version 0.5.1 you can send a report straight from PortHub: on a game's page, open the ⋮ menu, choose **Report a problem** or **Say how it runs**, then **Send it to PortHub**. You can also share the report yourself or open a GitHub issue with it. This is how sending works:
 
 <img src="docs/screenshots/send.webp" alt="The page before sending, which says what happens with the report and asks what it's about" width="640">
 

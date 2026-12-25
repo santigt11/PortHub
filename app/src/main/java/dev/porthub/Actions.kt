@@ -707,6 +707,8 @@ class Actions(private val ctx: Context) {
         check(s.installer.isInstalled(pkg)) { "${recipe.name} isn't installed, so it can't be opened. Set up again to install it." }
         s.journal.update(recipe.id) { it.copy(packageName = pkg, signer = s.installer.signer(pkg)) }
         s.journal.done(recipe.id)
+        // A game can have several installers: Play starts the one set up last.
+        s.journal[recipe.id]?.game?.let { s.shelf.setPort(it, recipe.id) }
     }
 
     private suspend fun runSetUp(game: LibraryGame, recipe: Recipe, refreshSteam: Boolean, key: String): String {
@@ -948,13 +950,15 @@ class Actions(private val ctx: Context) {
 
     /**
      * Asks Steam whether the signed-in account has [app] and tells [recipe]'s app. When Steam can't be reached, the app goes by the last
-     * answer, for a while. Signed out counts as no.
+     * answer, for a while. Signed out counts as no. A runner's game gets the answer returned here with its start ([steamExtras]).
      */
-    private suspend fun passOnSteam(recipe: Recipe, app: Int) {
+    private suspend fun passOnSteam(recipe: Recipe, app: Int): Boolean? {
         val owned = if (!s.steam.online && !s.steam.hasSavedLogin) false
         else kotlinx.coroutines.withTimeoutOrNull(STEAM_ANSWER_MS) { runCatching { app in s.steam.confirmedOwned(listOf(app)) }.getOrNull() }
-        if (owned != null) s.bridge.steam(requireNotNull(recipe.bridgePackage), s.unityBuilder.signingCertificate(), app, owned)
+        val pkg = recipe.bridgePackage
+        if (owned != null && pkg != null) s.bridge.steam(pkg, s.unityBuilder.signingCertificate(), app, owned)
         dev.porthub.diagnostics.Log.i("Actions", "${recipe.id}: Steam " + when (owned) { true -> "confirmed the game"; false -> "didn't confirm the game"; null -> "didn't answer" })
+        return owned
     }
 
     /**
@@ -963,36 +967,44 @@ class Actions(private val ctx: Context) {
      * never blocking on a provider that doesn't answer), so the layout waiting in its app is the player's current one.
      */
     fun launchPort(recipe: Recipe, game: LibraryGame? = null, safe: Boolean = false): Boolean {
-        val app = recipe.steamCheck
-        if (app != null && game?.store != Store.GOG && game?.store != Store.EPIC) {
-            if (s.installer.knownPackage(recipe) == null) return false
-            if (!askingSteam.compareAndSet(false, true)) return true
-            s.appScope.launch(kotlinx.coroutines.Dispatchers.Main) {
-                try {
-                    android.widget.Toast.makeText(ctx, "Asking Steam about ${recipe.game ?: recipe.name}", android.widget.Toast.LENGTH_SHORT).show()
-                    passOnSteam(recipe, app)
-                    launchPrepared(recipe, game, safe)
-                } finally {
-                    askingSteam.set(false)
-                }
-            }
-            return true
-        }
-        return launchPrepared(recipe, game, safe)
-    }
-
-    private fun launchPrepared(recipe: Recipe, game: LibraryGame?, safe: Boolean): Boolean {
-        if (safe || !recipe.touch || recipe.bridgePackage == null) return openPort(recipe, game, safe)
+        val app = recipe.steamCheck ?: return launchPrepared(recipe, game, safe)
+        // A copy from another store doesn't ask for Steam.
+        if (game?.store == Store.GOG || game?.store == Store.EPIC) return launchPrepared(recipe, game, safe)
         if (s.installer.knownPackage(recipe) == null) return false
-        pendingTouchRecipe = recipe
-        s.appScope.launch {
-            runCatching { withTimeoutOrNull(4_000) { syncTouchFor(recipe) } }
-            withContext(Dispatchers.Main) { openPort(recipe, game, safe) }
+        if (!askingSteam.compareAndSet(false, true)) return true
+        s.appScope.launch(kotlinx.coroutines.Dispatchers.Main) {
+            try {
+                android.widget.Toast.makeText(ctx, "Asking Steam about ${recipe.game ?: recipe.name}", android.widget.Toast.LENGTH_SHORT).show()
+                launchPrepared(recipe, game, safe, passOnSteam(recipe, app))
+            } finally {
+                askingSteam.set(false)
+            }
         }
         return true
     }
 
-    private fun openPort(recipe: Recipe, game: LibraryGame? = null, safe: Boolean = false): Boolean {
+    private fun launchPrepared(recipe: Recipe, game: LibraryGame?, safe: Boolean, steam: Boolean? = null): Boolean {
+        if (safe || !recipe.touch || recipe.bridgePackage == null) return openPort(recipe, game, safe, steam)
+        if (s.installer.knownPackage(recipe) == null) return false
+        pendingTouchRecipe = recipe
+        s.appScope.launch {
+            runCatching { withTimeoutOrNull(4_000) { syncTouchFor(recipe) } }
+            withContext(Dispatchers.Main) { openPort(recipe, game, safe, steam) }
+        }
+        return true
+    }
+
+    /**
+     * Steam's answer for a runner. The yes is a PendingIntent, never sent: Android tells the runner that PortHub made it, so no other app
+     * can say yes.
+     */
+    private fun steamExtras(intent: Intent, owned: Boolean?) {
+        if (owned == false) intent.putExtra("porthub_steam_no", true)
+        if (owned == true) intent.putExtra("porthub_steam_yes", android.app.PendingIntent.getBroadcast(ctx, 0,
+            Intent("dev.porthub.STEAM_YES").setPackage(ctx.packageName), android.app.PendingIntent.FLAG_IMMUTABLE))
+    }
+
+    private fun openPort(recipe: Recipe, game: LibraryGame? = null, safe: Boolean = false, steam: Boolean? = null): Boolean {
         val pkg = s.installer.knownPackage(recipe) ?: return false
         // A companion is what reads the game files, and only its own first screen asks for access to them.
         val waiting = companions(recipe).mapNotNull(s.installer::knownPackage)
@@ -1005,6 +1017,7 @@ class Actions(private val ctx: Context) {
                     val (extras, flags) = if (safe) launchExtras(recipe, l) to launchFlags(l) else launchSettings(recipe, l)
                     extras.forEach { (k, v) -> putExtra(k, v) }
                     flags.forEach { (k, v) -> putExtra(k, v) }
+                    if (l.needsSteam) steamExtras(this, steam)
                 }
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         } ?: waiting?.let { s.installer.launchIntent(it) }?.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
@@ -1036,6 +1049,7 @@ class Actions(private val ctx: Context) {
         put("porthub_game_path", java.io.File(s.placer.sharedRoot(), l.gamePath).path)
         l.touch?.let { put("porthub_touch", it) }
         l.title?.let { put("porthub_title", it) }
+        l.modLoader?.let { put("porthub_mod_loader", it) }
         l.layout?.let { put("porthub_layout", it.toString()) }
         l.padKeys?.let { put("porthub_pad_keys", it.toString()) }
         // The port's save folder, and the SteamID64 for games that keep saves under it (as Steam Cloud does).
@@ -1219,7 +1233,7 @@ class Actions(private val ctx: Context) {
     fun mods(game: LibraryGame, recipe: Recipe): dev.porthub.ports.ModFolder? {
         val dir = recipe.mods?.let { java.io.File(s.placer.sharedRoot(), it.dir) }
             ?: recipe.unity?.takeIf { it.mods.isNotEmpty() }?.let { java.io.File(s.unityBuilder.savesDir(folderName(game)), "Mods") }
-        return dir?.let { dev.porthub.ports.ModFolder(it) }
+        return dir?.let { if (recipe.mods?.kind == "tmodloader") dev.porthub.ports.TmodFolder(it) else dev.porthub.ports.ModFolder(it) }
     }
 
     val configFiles = dev.porthub.ports.ConfigFiles(java.io.File(ctx.filesDir, "config-originals"))
@@ -1649,7 +1663,7 @@ class Actions(private val ctx: Context) {
     }
 
     private suspend fun download(game: LibraryGame, recipe: Recipe, key: String, fits: Boolean): String {
-        val dir = s.files.settle(game)
+        val dir = s.files.settle(game, recipe.data.manyFiles)
         val progress: (Float, String) -> Unit = { p, msg ->
             s.work.space.progress(key, p)
             s.jobs.update(key) { it.copy(progress = p, message = msg) }

@@ -26,6 +26,8 @@ data class Recipe(
     val notes: String = "",
     /** The game's official Android version on Google Play, by package name. Its page links to it. */
     val androidApp: String? = null,
+    /** Shop pages PortHub can't work out from [steamAppIds] and [androidApp], each opened and checked by hand (see StoreLinks). */
+    val storeLinks: List<dev.porthub.store.StoreLink> = emptyList(),
     /**
      * What the player does inside the port to finish a semi-automatic setup, one short step each
      * ("Tap 'Select game files'.", "Pick Internal storage/PortHub/Celeste."). Shown on the game page.
@@ -130,8 +132,8 @@ data class Recipe(
     val bridgePackage: String? get() = unity?.packageName ?: macos?.packageName ?: godot?.packageName
         ?: apk.packageName.takeIf { keepDriving != null || itb != null || hadesAudio != null }
 
-    /** The game's number on Steam, when it only runs once Steam has confirmed that the player has it ([GodotSpec.needsSteam], [Il2cppSpec.needsSteam]). */
-    val steamCheck: Int? get() = steamAppIds.firstOrNull()?.takeIf { godot?.needsSteam == true || unity?.il2cpp?.needsSteam == true }
+    /** The game's number on Steam, when it only runs once Steam has confirmed that the player has it ([GodotSpec.needsSteam], [Il2cppSpec.needsSteam], [LaunchSpec.needsSteam]). */
+    val steamCheck: Int? get() = steamAppIds.firstOrNull()?.takeIf { godot?.needsSteam == true || unity?.il2cpp?.needsSteam == true || launch?.needsSteam == true }
 
     /** PortHub can reach the port's saves. Hades hands them over itself (HadesSaves), so it has no [saves] folder. */
     val syncsSaves: Boolean get() = saves != null || hadesAudio != null
@@ -389,6 +391,8 @@ data class DataSpec(
     val move: Boolean = false,
     /** Put [target] on the SD card when the download is there, for ports that can read the card. */
     val besideDownload: Boolean = false,
+    /** Thousands of tiny files, which Android makes very slowly on an SD card: the download goes to internal storage when there's room. */
+    val manyFiles: Boolean = false,
     /**
      * "shared" and "stage": text files to add to [target] after the copy, path to lines, such as settings the port
      * reads. One that's already there is left alone, so the player's own settings stay.
@@ -467,6 +471,10 @@ data class LaunchSpec(
      * number, and the right stick points the mouse (PadKeys in PortHub's Butterscotch build).
      */
     val padKeys: kotlinx.serialization.json.JsonObject? = null,
+    /** The mod loader to play with ("porthub_mod_loader"; "tmodloader" in PortHub's Rotating Art Launcher build, which downloads it). */
+    val modLoader: String? = null,
+    /** What runs the game asks whether the player owns it on Steam: as [GodotSpec.needsSteam], with the answer sent along with the start. */
+    val needsSteam: Boolean = false,
     /** The game is told the device's real screen size ("porthub_display"), for ones that fit their window to it. Others see their own window's. */
     val display: Boolean = false,
     /**

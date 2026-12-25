@@ -34,6 +34,16 @@ class SetupJournalTest {
         assertEquals(SetupStatus.DONE, reopened()["b"]!!.status)
     }
 
+    @Test fun aStoppedSetupIsForgottenOnceAnotherInstallerOfTheGameTakesOver() {
+        val old = SetupRecord("plain", "STEAM:1", "Game", status = SetupStatus.INTERRUPTED, updatedAt = 5)
+        val other = SetupRecord("modded", "STEAM:1", "Game", updatedAt = 9)
+        assertTrue(old.overtakenBy(listOf(old, other)) { it == "modded" })
+        assertTrue(old.overtakenBy(listOf(old, other.copy(status = SetupStatus.DONE))) { false })
+        assertEquals(false, old.overtakenBy(listOf(old, other.copy(status = SetupStatus.STOPPED))) { false })
+        assertEquals(false, old.overtakenBy(listOf(old, other.copy(status = SetupStatus.DONE, updatedAt = 2))) { false })
+        assertEquals(false, old.overtakenBy(listOf(old, other.copy(game = "STEAM:2"))) { true })
+    }
+
     @Test fun settingUpAgainKeepsAnUnconfirmedBuildAndDropsTheError() {
         val j = SetupJournal(dir)
         j.begin("r", "g", "G"); j.update("r") { it.copy(built = app) }; j.stop("r", "The install wasn't confirmed")

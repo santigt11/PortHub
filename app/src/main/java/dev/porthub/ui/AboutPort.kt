@@ -21,7 +21,6 @@ import androidx.compose.material.icons.outlined.FavoriteBorder
 import androidx.compose.material.icons.outlined.Groups
 import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.outlined.Monitor
-import androidx.compose.material.icons.outlined.Shop
 import androidx.compose.material.icons.outlined.SportsEsports
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -180,9 +179,6 @@ internal fun AboutPort(game: LibraryGame, recipe: Recipe, entry: CatalogPort?, i
             "This port's code isn't public, so PortHub can't check what's in the app.",
             style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.tertiary,
         )
-        recipe.androidApp?.let { id ->
-            PageLink(Icons.Outlined.Shop, "Official Android version", "On Google Play") { ctx.openPage("https://play.google.com/store/apps/details?id=$id") }
-        }
         if (credit != null) Column {
             PageLink(Icons.Outlined.Code, if (recipe.noSource) "Port's page on GitHub" else "Source code on GitHub") { ctx.openPage(credit.sourceUrl) }
             // Patreon has two addresses for one page: /name and /c/name.

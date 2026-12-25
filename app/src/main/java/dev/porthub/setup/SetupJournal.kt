@@ -53,7 +53,11 @@ data class SetupRecord(
     val refresh: Boolean = false,
     /** How often it was started again without the player. */
     val restarts: Int = 0,
-)
+) {
+    /** Another installer of the same game is being set up now, or was finished after this one stopped: this one is no longer the player's concern. */
+    fun overtakenBy(others: Collection<SetupRecord>, running: (String) -> Boolean): Boolean =
+        others.any { it.recipe != recipe && it.game == game && (running(it.recipe) || it.status == SetupStatus.DONE && it.updatedAt > updatedAt) }
+}
 
 /** Where each port's last setup got to, kept in [dir] so it outlives PortHub's process. One file per recipe. */
 class SetupJournal(private val dir: File, private val now: () -> Long = System::currentTimeMillis) {

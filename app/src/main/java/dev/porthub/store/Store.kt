@@ -80,8 +80,10 @@ class GameFiles(private val context: Context) {
     /**
      * Fixes where this game's download lives, before any of it is written, and returns the folder. A download whose
      * card is gone starts again in internal storage; if that card comes back, its old copy is deleted here.
+     * [manyFiles]: a game the card is too slow for ([dev.porthub.ports.DataSpec.manyFiles]).
      */
-    fun settle(game: LibraryGame): File {
+    fun settle(game: LibraryGame, manyFiles: Boolean = false): File {
+        if (avoidsCard(manyFiles, isDownloaded(game), context.filesDir.usableSpace)) prefs.edit().putString("home_${game.key}", INTERNAL).apply()
         val dir = dir(game)
         val card = card()
         val onCard = card != null && dir.startsWith(card)
@@ -175,6 +177,10 @@ class GameFiles(private val context: Context) {
         /** [home]: where the download was put. Null before one starts, and for downloads older than the card choice. */
         fun usesCard(home: String?, preferCard: Boolean, inInternal: () -> Boolean): Boolean =
             if (home != null) home == CARD else preferCard && !inInternal()
+
+        /** A finished download stays where it is, and internal storage that's nearly full isn't filled up. */
+        fun avoidsCard(manyFiles: Boolean, downloaded: Boolean, internalFree: Long): Boolean = manyFiles && !downloaded && internalFree >= MANY_FILES_ROOM
+        const val MANY_FILES_ROOM = 4L shl 30
     }
 }
 

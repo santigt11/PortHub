@@ -102,6 +102,10 @@ class Services(app: Application) {
     val builtApps = dev.porthub.ports.BuiltAppStore(java.io.File(app.filesDir, "built-apps"))
     val vault = dev.porthub.vault.Vault(app)
     val originals = dev.porthub.vault.OriginalLists(app, steam, gog, epic)
+    val storeLinks by lazy {
+        runCatching { dev.porthub.store.StoreLinks.parse(app.assets.open("store_links.json").use { it.readBytes().decodeToString() }) }
+            .getOrDefault(dev.porthub.store.StoreLinks())
+    }
     val history = dev.porthub.store.PlayHistory(app)
     val shelf = dev.porthub.store.Shelf(app)
     val gameSettings = dev.porthub.ports.GameSettings(app)

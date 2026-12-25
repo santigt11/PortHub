@@ -1,6 +1,6 @@
 # Report gateway
 
-The service behind "send" for reports: [docs/report-gateway.md](../../docs/report-gateway.md) says what it does and why. Two copies are online since 2026-12-24, both switched off: the **trial** (`--env trial`), and the **real one** (`--env live`) at `https://reports.needsome.space`. PortHub can send only in a build made with an address (below); released versions have none.
+The service behind "send" for reports: [docs/report-gateway.md](../../docs/report-gateway.md) says what it does and why. Two copies are online: the **trial** (`--env trial`), switched off, and the **real one** (`--env live`) at `https://reports.needsome.space`, on since 2026-12-25. PortHub can send only in a build made with an address (below); releases have the real one's since 0.5.1. After changing `src/`, the real one needs `npx wrangler deploy --env live` too.
 
 | File | What it does |
 |---|---|

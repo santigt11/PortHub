@@ -15,4 +15,12 @@ class ForkBuildTest {
         assertNull(forkBuild(""))
         assertNull(forkBuild(null))
     }
+
+    @Test fun `reads our build number from the version code`() {
+        assertEquals(18, forkBuild(1018L))
+        assertEquals(1, forkBuild(1001L))
+        assertNull(forkBuild(6L))
+        assertNull(forkBuild(1000L))
+        assertNull(forkBuild(117002L))
+    }
 }

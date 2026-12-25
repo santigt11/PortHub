@@ -29,6 +29,9 @@ private data class GhRelease(val tag_name: String = "", val assets: List<GhAsset
 /** The number of a PortHub build in a release's tag or an app's version name ("porthub-4", "0.1.8-porthub2"). */
 fun forkBuild(name: String?): Int? = name?.let { Regex("""porthub[.-]?(\d+)$""").find(it) }?.groupValues?.get(1)?.toIntOrNull()
 
+/** The same from the version code: our builds count from 1000, so build 18 has 1018. It says so even when PortHub didn't install the app. */
+fun forkBuild(versionCode: Long): Int? = if (versionCode in 1001..1999) (versionCode - 1000).toInt() else null
+
 @kotlinx.serialization.Serializable
 data class ResolvedApk(
     val url: String, val fileName: String, val version: String,
@@ -367,7 +370,8 @@ class ApkInstaller(private val context: Context, private val http: OkHttpClient)
         if (src.repo == null || src.tag != "latest" || !pkg.endsWith(".porthub")) return false
         val (time, tag) = prefs.getString("release_$pkg", null)?.split(' ', limit = 2) ?: listOf("", "")
         val name = runCatching { context.packageManager.getPackageInfo(pkg, 0).versionName }.getOrNull()
-        val installed = forkBuild(tag.takeIf { time == updatedAt(pkg).toString() }) ?: forkBuild(name) ?: return false
+        val installed = forkBuild(tag.takeIf { time == updatedAt(pkg).toString() }) ?: forkBuild(name)
+            ?: runCatching { forkBuild(versionOf(pkg)) }.getOrNull() ?: return false
         val newest = try { forkBuild(resolve(src).version) } catch (e: Exception) {
             if (e !is java.io.IOException && e !is IllegalStateException) throw e
             android.util.Log.w("PortHub", "Couldn't look for a newer $pkg than build $installed: ${e.message}"); null

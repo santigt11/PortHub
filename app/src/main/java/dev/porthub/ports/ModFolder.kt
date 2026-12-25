@@ -17,10 +17,11 @@ import java.util.zip.ZipInputStream
 
 /**
  * Where a port's mod loader looks: [dir] is its Mods folder, relative to shared storage. [installer]: the game has no
- * loader, and PortHub puts the mods into its files ("mistria": [MistriaMods]).
+ * loader, and PortHub puts the mods into its files ("mistria": [MistriaMods]). [kind]: "tmodloader" when mods are single files
+ * ([TmodFolder]) rather than folders.
  */
 @Serializable
-data class ModsSpec(val dir: String, val installer: String? = null)
+data class ModsSpec(val dir: String, val installer: String? = null, val kind: String? = null)
 
 /** One value of a mod's config file. [path]: the keys that lead to it. [value]: as text. */
 data class ModOption(val path: List<String>, val value: String, val kind: Kind) {
@@ -52,19 +53,22 @@ data class Mod(
  * ("Mods (off)"), where no loader looks; nothing is deleted. Options are the mod's own config.json, so they last for as
  * long as the mod does, and the game sees them the next time it starts.
  */
-class ModFolder(private val dir: File) {
+open class ModFolder(protected val dir: File) {
+    /** What [add] takes, for the button. */
+    open val adds: String get() = "ZIP"
+
     private val off = File(dir.parentFile, "${dir.name} (off)")
 
-    fun exists(): Boolean = dir.isDirectory || off.isDirectory
+    open fun exists(): Boolean = dir.isDirectory || off.isDirectory
 
-    fun list(): List<Mod> = check((find(dir).map { read(dir, it, true) } + find(off).map { read(off, it, false) })
+    open fun list(): List<Mod> = check((find(dir).map { read(dir, it, true) } + find(off).map { read(off, it, false) })
         .distinctBy { it.id }.sortedWith(compareBy({ it.name.lowercase() }, { it.id })))
 
     /** Whether [allOff] left mods to turn back on. */
-    fun canTurnBackOn(): Boolean = turnedOff().any(::isOff)
+    open fun canTurnBackOn(): Boolean = turnedOff().any(::isOff)
 
     /** Switches every mod off, to see whether one of them breaks the game. [backOn] undoes it. */
-    fun allOff() {
+    open fun allOff() {
         val on = find(dir).map { it.relativeTo(dir).invariantSeparatorsPath }
         if (on.isEmpty()) return
         off.mkdirs()
@@ -73,14 +77,14 @@ class ModFolder(private val dir: File) {
         on.forEach { set(it, false) }
     }
 
-    fun backOn() {
+    open fun backOn() {
         turnedOff().filter(::isOff).forEach { set(it, true) }
         File(off, TURNED_OFF).delete()
     }
 
     private fun turnedOff(): List<String> = runCatching { File(off, TURNED_OFF).readLines() }.getOrNull().orEmpty().filter { it.isNotBlank() }
 
-    fun isOff(id: String): Boolean = !File(dir, id).exists() && File(off, id).isDirectory
+    open fun isOff(id: String): Boolean = !File(dir, id).exists() && File(off, id).isDirectory
 
     /** The folder of mod [id], wherever it is now. Refuses a path that leads out of the Mods folder. */
     fun folder(id: String): File {
@@ -88,7 +92,7 @@ class ModFolder(private val dir: File) {
         return File(if (isOff(id)) off else dir, id)
     }
 
-    fun set(id: String, on: Boolean) {
+    open fun set(id: String, on: Boolean) {
         val from = folder(id)
         if (!from.isDirectory) throw IOException("$id isn't there any more")
         val to = File(if (on) dir else off, id)
@@ -111,7 +115,7 @@ class ModFolder(private val dir: File) {
         Files.move(part.toPath(), file.toPath(), StandardCopyOption.REPLACE_EXISTING)
     }
 
-    fun changed(id: String): Boolean = File(folder(id), KEPT).isFile
+    open fun changed(id: String): Boolean = File(folder(id), KEPT).isFile
 
     /** Puts the options back as they were before PortHub first changed them. */
     fun restore(id: String) {
@@ -140,7 +144,7 @@ class ModFolder(private val dir: File) {
      * Adds the mods in a ZIP and returns their folder names. Mod sites pack a mod's folder, several of them, or only its
      * files, for which [name] becomes the folder. A mod that's already there is replaced and keeps its options.
      */
-    fun add(zip: InputStream, name: String): List<String> {
+    open fun add(zip: InputStream, name: String): List<String> {
         dir.mkdirs()
         // Next to the mods, so that moving them in is a rename.
         val temp = File(dir.parentFile, ".${dir.name}.part").apply { deleteRecursively(); mkdirs() }

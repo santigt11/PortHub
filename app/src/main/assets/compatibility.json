@@ -38,6 +38,16 @@
    "recipe": "batman-arkham-city",
    "gpu": "Adreno",
    "evidence": "the port's README (v0.2.1); plays on the Retroid Pocket 5 (Adreno 650)"
+  },
+  {
+   "recipe": "batman-arkham-asylum",
+   "gpu": "Adreno",
+   "evidence": "the port's README (v0.2.1; plays on the Retroid Pocket 5)"
+  },
+  {
+   "recipe": "batman-arkham-origins",
+   "gpu": "Adreno",
+   "evidence": "the port's README (v0.2.0; plays on the Retroid Pocket 5)"
   }
  ],
  "issues": [
@@ -111,6 +121,36 @@
   },
   {
    "recipe": "batman-arkham-city",
+   "model": "Retroid Pocket 5",
+   "date": "2026-12-25"
+  },
+  {
+   "recipe": "batman-arkham-asylum",
+   "model": "Retroid Pocket 5",
+   "date": "2026-12-25"
+  },
+  {
+   "recipe": "batman-arkham-origins",
+   "model": "Retroid Pocket 5",
+   "date": "2026-12-25"
+  },
+  {
+   "recipe": "mewgenics-mewdroid-duo",
+   "model": "Retroid Pocket 5",
+   "date": "2026-12-25"
+  },
+  {
+   "recipe": "daggerfall-unity-android",
+   "model": "Retroid Pocket 5",
+   "date": "2026-12-25"
+  },
+  {
+   "recipe": "crosscode",
+   "model": "Retroid Pocket 5",
+   "date": "2026-12-25"
+  },
+  {
+   "recipe": "terraria-tmodloader",
    "model": "Retroid Pocket 5",
    "date": "2026-12-25"
   },
@@ -273,9 +313,27 @@
    "minSdk": 26,
    "gles": "3.0"
   },
+  "batman-arkham-asylum": {
+   "release": "v0.2.1",
+   "apk": "batman-arkham-asylum-0.2.1.apk",
+   "abis": [
+    "arm64-v8a"
+   ],
+   "minSdk": 30,
+   "gles": "3.2"
+  },
   "batman-arkham-city": {
    "release": "v0.2.1",
    "apk": "batman-arkham-city-0.2.1.apk",
+   "abis": [
+    "arm64-v8a"
+   ],
+   "minSdk": 30,
+   "gles": "3.2"
+  },
+  "batman-arkham-origins": {
+   "release": "v0.2.0",
+   "apk": "batman-arkham-origins-0.2.0.apk",
    "abis": [
     "arm64-v8a"
    ],
@@ -353,6 +411,12 @@
    "minSdk": 30,
    "vulkan": "1.1"
   },
+  "crosscode": {
+   "release": "porthub-1",
+   "apk": "radicalfish-ports-porthub.apk",
+   "abis": [],
+   "minSdk": 26
+  },
   "cs16-client": {
    "release": "continuous",
    "apk": "CS16Client-Android.apk",
@@ -362,6 +426,15 @@
     "x86"
    ],
    "minSdk": 21
+  },
+  "daggerfall-unity-android": {
+   "release": "v1.1.1.9",
+   "apk": "dfu_il2cpp-64bit-v1.1.1.9_mods-not-supported.apk",
+   "abis": [
+    "arm64-v8a"
+   ],
+   "minSdk": 23,
+   "gles": "3.0"
   },
   "deadbolt-butterscotch": {
    "release": "porthub-6",
@@ -571,6 +644,15 @@
    ],
    "minSdk": 30,
    "vulkan": "1.1"
+  },
+  "mewgenics-mewdroid-duo": {
+   "release": "v0.6.1",
+   "apk": "MewDroidDuo-0.6.1.apk",
+   "abis": [
+    "arm64-v8a"
+   ],
+   "minSdk": 29,
+   "gles": "3.1"
   },
   "mhgu-recomp": {
    "release": "0.22.4",
@@ -1110,6 +1192,15 @@
     "arm64-v8a"
    ],
    "minSdk": 30
+  },
+  "terraria-tmodloader": {
+   "release": "porthub-19",
+   "apk": "rotating-art-launcher-porthub.apk",
+   "abis": [
+    "arm64-v8a"
+   ],
+   "minSdk": 28,
+   "gles": "2.0"
   },
   "tf15-client": {
    "release": "continuous",

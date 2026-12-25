@@ -16,4 +16,12 @@ class DownloadHomeTest {
         assertTrue(GameFiles.usesCard("card", preferCard = false) { false })
         assertFalse(GameFiles.usesCard("internal", preferCard = true) { false })
     }
+
+    @Test fun aGameOfManyFilesGoesToInternalStorageWhenThereIsRoom() {
+        val room = GameFiles.MANY_FILES_ROOM
+        assertTrue(GameFiles.avoidsCard(manyFiles = true, downloaded = false, internalFree = room))
+        assertFalse(GameFiles.avoidsCard(manyFiles = true, downloaded = false, internalFree = room - 1))
+        assertFalse(GameFiles.avoidsCard(manyFiles = true, downloaded = true, internalFree = room))
+        assertFalse(GameFiles.avoidsCard(manyFiles = false, downloaded = false, internalFree = room))
+    }
 }

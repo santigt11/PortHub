@@ -352,6 +352,7 @@ fun GameScreen(gameKey: String, actions: Actions, onBack: () -> Unit, onOpen: (S
     val copies = listOf(gameKey) + allCopies[gameKey].orEmpty().filter { it != gameKey }
     // Play starts one port: the one chosen under Installers, or the first that's installed.
     var chosen by rememberSaveable(gameKey) { mutableStateOf(copies.firstNotNullOfOrNull(s.shelf::port)) }
+    LaunchedEffect(working) { if (!working) s.shelf.port(gameKey)?.let { chosen = it } }
     val selected = installedRecipes.firstOrNull { it.id == chosen } ?: installedRecipes.firstOrNull()
     val port = selected ?: recipes.firstOrNull { it.id == chosen && it.unavailable == null } ?: bestRecipe ?: recipes.firstOrNull()
     // The installer the Installers tab is about: the one Play or Set up uses, until another is marked there.
@@ -752,6 +753,7 @@ fun GameScreen(gameKey: String, actions: Actions, onBack: () -> Unit, onOpen: (S
                         { StoreArt(game, it) }, game.name, status, listOfNotNull(about?.genre?.replaceFirstChar { it.uppercase() }, about?.publisher).joinToString(" · "),
                         page, { page = it }, page != GamePage.LAUNCH && view == null, action,
                         marks = { SourceMarks(game, port?.takeIf { it.needsGameFiles }, PanelColors.subtle); port?.let { RunnerMark(it, PanelColors.subtle); if (it.supportsMods) ModsPill() } },
+                        stores = { StoreLinksRow(remember(game, recipes) { s.storeLinks.of(game, recipes) }) },
                     ) { when (page) { GamePage.DETAILS -> details(); GamePage.STORAGE -> storage(); else -> overview() } }
                 } else Column(
                     Modifier.widthIn(max = Dim.column).fillMaxSize().verticalScroll(rememberScrollState())

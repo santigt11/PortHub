@@ -1,7 +1,7 @@
 # Report gateway: plan
 
-A small service that takes reports players chose to send, so they don't need a GitHub account. This covers FGE-028, FGE-029 and the rest of FGE-031. **Steps 1 to 3 are done (2026-12-24):** the service is in
-`tools/gateway`, a trial of it worked online and is switched off again, and PortHub can send to it, switched off in normal builds. Prices and limits were read from Cloudflare's and GitHub's own pages on 2026-12-24.
+A small service that takes reports players chose to send, so they don't need a GitHub account. This covers FGE-028, FGE-029 and the rest of FGE-031. **All four steps are done; it's on since PortHub 0.5.1 (2026-12-25):** the service is in
+`tools/gateway`, the real one runs at `https://reports.needsome.space`, the trial is switched off, and releases of PortHub can send to it. Prices and limits were read from Cloudflare's and GitHub's own pages on 2026-12-24.
 
 ## Proposal
 
@@ -79,7 +79,7 @@ Later PortHub can fetch that file from this repository, so new answers don't wai
 | 1. Service on this PC (done) | Worker, database and a pretend GitHub, with the tests below. Nothing online | - |
 | 2. PortHub's side (done) | Sender, consent and Send button, switched off in normal builds | - |
 | 3. Trial online (done on the Retroid) | A test copy with its own private repository. Reports sent from the Retroid and Thor | Cloudflare account, one private repository and one GitHub App (the real copy gets its own later); puts the keys in themself |
-| 4. Turn on | The real copy, a privacy text in the README and app, then a PortHub release | OK after seeing the trial's results |
+| 4. Turn on (done, 2026-12-25) | The real copy, a privacy text in the README and app, then a PortHub release | OK after seeing the trial's results |
 
 Test and real copies have separate keys, databases and repositories. The keys never go into the repository, PortHub or a chat.
 

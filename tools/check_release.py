@@ -8,6 +8,7 @@ Checks an APK before it's published as a PortHub release:
   - its version code is above every preview's too, so that a preview can move to it
   - for a preview ("0.5.0-preview.1"): its exact source is on GitHub under its tag, as the GPL asks (docs/supporter-preview.md)
   - it has the Hades runner, which a build without -Pporthub.hadesAssets leaves out
+  - it knows the report server, which a build without -Pporthub.reportsUrl doesn't (0.5.0 went out like that)
 
 Usage: python3 tools/check_release.py dist/PortHub-X-arm64.apk
 Needs the Android SDK (ANDROID_HOME) and Java (JAVA_HOME or on the path). Exits 1 if anything is wrong.
@@ -28,6 +29,7 @@ ROOT = Path(__file__).resolve().parent.parent
 REPO = "PepePondo/PortHub"
 # SHA-256 of the release certificate. Changing the key needs a plan: Android 8 can't move to a new one at all.
 CERT = "75c153dcc2c91342b9c87d17be790429f3e8595b4f60a6b9080eeeb50307c840"
+REPORTS = "https://reports.needsome.space"
 
 
 def run(*cmd):
@@ -97,13 +99,17 @@ def main(apk):
     if (vcode, vname) != want:
         problems.append(f"it's {vname} ({vcode}), but app/build.gradle.kts says {want[1]} ({want[0]})")
 
-    files = zipfile.ZipFile(apk).namelist()
+    archive = zipfile.ZipFile(apk)
+    files = archive.namelist()
     abis = {f.split("/")[1] for f in files if f.startswith("lib/")}
     if abis != {"arm64-v8a"}:
         problems.append(f"it's for {', '.join(sorted(abis))}; build with -Pporthub.deviceOnly=true")
     for f in ("assets/hades/runner.apk", "assets/hades/recipe.json"):
         if f not in files:
             problems.append(f"{f} is missing; build with -Pporthub.hadesAssets")
+
+    if not any(REPORTS.encode() in archive.read(f) for f in files if re.fullmatch(r"classes\d*\.dex", f)):
+        problems.append(f"it can't send reports; build with -Pporthub.reportsUrl={REPORTS}")
 
     tag = json.loads(get(f"https://api.github.com/repos/{REPO}/releases/latest"))["tag_name"]
     old_code, _ = version_in(get(f"https://raw.githubusercontent.com/{REPO}/{tag}/app/build.gradle.kts"))

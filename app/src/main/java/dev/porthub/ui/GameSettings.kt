@@ -209,7 +209,7 @@ internal fun GameSettingsPage(
                 }
                 val canTurnBackOn by produceState(false, mods) { value = withContext(Dispatchers.IO) { modFolder?.canTurnBackOn() == true } }
                 @Composable fun buttons(busy: Boolean) {
-                    PanelButton("Add a mod (ZIP)", { picker.launch(arrayOf("application/zip", "application/x-zip-compressed", "application/octet-stream")) }, enabled = !busy)
+                    PanelButton("Add a mod (${modFolder?.adds ?: "ZIP"})", { picker.launch(arrayOf("application/zip", "application/x-zip-compressed", "application/octet-stream")) }, enabled = !busy)
                     if (canTurnBackOn) PanelButton("Turn the mods back on", { change { backOn() } }, enabled = !busy)
                     else if (mods.orEmpty().any { it.on }) PanelButton("Turn all mods off", { change { allOff() } }, enabled = !busy)
                 }

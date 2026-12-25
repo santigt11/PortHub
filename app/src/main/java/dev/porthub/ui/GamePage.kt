@@ -76,12 +76,12 @@ private fun GameTabs(page: GamePage, onPage: (GamePage) -> Unit) = Row(Modifier.
 /**
  * The game's first screen: art, its name with the [status] beside it, the one thing to do next ([action]), then the tabs and
  * the open tab's [content]. Held sideways the art goes beside the name, so the tabs are in view without scrolling.
- * [compact]: small art, which leaves the room to the tab. [marks]: logos before [meta].
+ * [compact]: small art, which leaves the room to the tab. [marks]: logos before [meta]. [stores]: the line below them.
  */
 @Composable
 internal fun LaunchLayout(
     art: @Composable (Modifier) -> Unit, title: String, status: Pair<String, Color>?, meta: String, page: GamePage, onPage: (GamePage) -> Unit, compact: Boolean,
-    action: @Composable ColumnScope.() -> Unit, marks: @Composable () -> Unit = {}, content: @Composable () -> Unit,
+    action: @Composable ColumnScope.() -> Unit, marks: @Composable () -> Unit = {}, stores: @Composable () -> Unit = {}, content: @Composable () -> Unit,
 ) = BoxWithConstraints(Modifier.fillMaxSize(), Alignment.TopCenter) {
     val wide = maxWidth >= 600.dp && maxWidth > maxHeight
     val big = if (compact) 22.sp else 26.sp
@@ -95,6 +95,7 @@ internal fun LaunchLayout(
                 marks()
                 if (meta.isNotEmpty()) Text(meta, style = MaterialTheme.typography.bodyMedium, color = PanelColors.subtle)
             }
+            stores()
             if (withAction) action()
         }
     }

@@ -917,6 +917,19 @@ Both versions were installed side by side on the Retroid with a copy of the same
 - **BioShock Classic not verified:** the port plays GOG's Classic (build 127339) only, and the maintainer has BioShock Remastered on Steam.
 - **BioShock Remastered:** asked for as a port of our own. The Classic port (GPL-3.0) can serve as a reference for its Windows layer, but Remastered is another program, so the
   conversion starts over, and a converted game can't be published: it would have to happen on the player's device. To be looked at after 0.5.0.
-- **Batman: Arkham City** by Plastiquewind, from the player's Steam copy; results in `docs/recipe-migration.md`. PortHub only links to it.
+- **Batman: Arkham City, Arkham Asylum and Arkham Origins** by Plastiquewind, from the player's Steam copy; results in `docs/recipe-migration.md`. PortHub only links to them.
+- **Mewgenics** through MewDroid Duo and **Daggerfall** through Daggerfall Unity's Android build, from the player's Steam copies; results in `docs/recipe-migration.md`.
+- **CrossCode** on our build of RadicalFishPorts, the app Alabaster Dawn already uses.
+- **Terraria** with tModLoader, on our launcher (`porthub-19`). Without tModLoader it doesn't start there: it needs the launcher's Mono engine, which build 19 only picks for Celeste. tModLoader plays without mods too, so the plain game isn't offered. tModLoader is meant for owners only, so PortHub asks Steam before each start and passes on the true answer; it holds 30 days without internet. A GOG copy is recognized by tModLoader's own checksum. Mods are `.tmod` or ZIP files, added and switched in the game's settings. With mods because the official Android version has none (asked for by the maintainer).
+- **Games of many small files** (`data.manyFiles`): an SD card makes and removes about 40 files a second, so Terraria's 12,000 took longer than its download. Such a game goes to internal storage when 4 GB are free there, card or not.
+- **Store links** (from the reviewer's "Compact storefront links"): one line under a game's name with the shops that sell it: Steam, GOG, Android (Google Play), itch.io, Amazon or an official site. PortHub works out Steam from the app id and Google Play from `androidApp`; GOG and itch.io pages come from `store_links.json`, which `tools/store_links.py` checks one by one and rewrites. Games Steam no longer sells get no Steam link. Epic is left out: its shop refuses automated checks, and the maintainer decided against links we can't check (2026-12-25).
+- **Activity** no longer lists a stopped setup while another installer of the same game is running, or after one finished. Play starts the installer that was set up last.
+- **Our builds of other ports** are updated by Set up even when PortHub didn't install them: the build number is read from the app's version code (1000 + build).
+- **To look at next:** the ports of [XHYN-PH](https://github.com/XHYN-PH) (Resident Evil 7 and 2, The Forest, Watch_Dogs, Outlast and others), asked for by the maintainer. Each is checked first: source, license, what it needs, whether the maintainer owns the game.
 - **Compatibility:** the games played since 2026-12-24 say so on the device they were played on, and a recipe can name the graphics chips its author made it for (`gpu` in `compatibility.json`).
 - **Not tested:** the second round's games on the Thor, except 12 is Better Than 6, which the maintainer is trying; Steam Cloud for them.
+
+### Reports switched on, PortHub 0.5.1 (2026-12-25)
+
+- 0.5.0 went out without the report server's address, so it could only share reports. 0.5.1 has it, and `tools/check_release.py` now refuses an APK without it.
+- The real server got the fixes from the pre-merge review first (it still ran the code from before them), then was switched on. No database changes were needed.
