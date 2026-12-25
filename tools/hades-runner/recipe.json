@@ -5,7 +5,7 @@
       "id": "hades-vulkan",
       "verified": true,
       "experimental": true,
-      "notes": "Experimental Steam runner using Box64 and Android Vulkan. Requires Android 12+, ARM64, 4 KB memory pages, Vulkan 1.1, a controller or the on-screen touch gamepad. Allow about 8 GiB for the download and private game copy. Tested on the Retroid Pocket 5; Xclipse (Exynos) uses the driver copy path and BC3 texture packages when the driver can't read BC7. Marked verified for its tested setup but still experimental: graphics drivers vary, and Vulkan support alone does not guarantee compatibility. Imported PortHub drivers can be selected in the game's Graphics settings; a driver that can't start falls back to Android's own. Uninstalling Hades removes its local saves.",
+      "notes": "Experimental Steam runner using Box64 and Android Vulkan. Requires Android 12+, ARM64, 4 KB memory pages, Vulkan 1.1, a controller or the on-screen touch gamepad. Allow about 8 GiB for the download and private game copy. Tested on the Retroid Pocket 5 and Galaxy S24 FE (Xclipse). Uses BC3 texture packages on every GPU so the same install works with Android's own Vulkan driver or any imported AdrenoTools driver, with automatic fallback to Android's driver. Uninstalling Hades removes its local saves.",
       "name": "Hades (PortHub Vulkan runner)",
       "game": "Hades",
       "steamAppIds": [1145360],
@@ -16,7 +16,7 @@
           "Content/Audio/**", "Content/Game/**", "Content/Maps/**",
           "Content/Movies/720p/**", "Content/Scripts/**", "Content/Subtitles/**",
           "Content/Win/EffectsForgeVulkan/**", "Content/Win/Fonts/**",
-          "Content/Win/Maps/**", "Content/Win/Packages/720p/**",
+          "Content/Win/Maps/**", "Content/Win/Packages/BC3/**",
           "x64Vk/Hades.exe", "x64Vk/EngineWin64sv.dll", "x64Vk/bink2w64.dll"
         ]
       },
@@ -35,7 +35,7 @@
           "Content/Audio/**", "Content/Game/**", "Content/Maps/**",
           "Content/Movies/720p/**", "Content/Scripts/**", "Content/Subtitles/**",
           "Content/Win/EffectsForgeVulkan/**", "Content/Win/Fonts/**",
-          "Content/Win/Maps/**", "Content/Win/Packages/720p/**",
+          "Content/Win/Maps/**", "Content/Win/Packages/BC3/**",
           "x64Vk/Hades.exe", "x64Vk/EngineWin64sv.dll", "x64Vk/bink2w64.dll"
         ],
         "requiredFiles": [
@@ -49,7 +49,7 @@
           "x64Vk/bink2w64.dll",
           "Content/Scripts/Main.lua",
           "Content/Win/EffectsForgeVulkan/AddColor.frag",
-          "Content/Win/Packages/720p/Launch.pkg",
+          "Content/Win/Packages/BC3/Launch.pkg",
           "Content/Movies/720p/MainMenuLoop.bik"
         ]
       }

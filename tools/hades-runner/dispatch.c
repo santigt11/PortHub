@@ -5,6 +5,7 @@
 #include "wsi.h"
 #include <unistd.h>
 #include <pthread.h>
+#include <stdlib.h>
 #include <time.h>
 #include <sys/system_properties.h>
 
@@ -63,8 +64,13 @@ static int imitate(const char *name, int otherwise)
 }
 static int hides_bc7(VkFormat format)
 {
-    return (format == VK_FORMAT_BC7_UNORM_BLOCK || format == VK_FORMAT_BC7_SRGB_BLOCK) &&
-        !imitate("debug.porthub.hades.bc7", 1);
+    if (format != VK_FORMAT_BC7_UNORM_BLOCK && format != VK_FORMAT_BC7_SRGB_BLOCK) return 0;
+    char text[PROP_VALUE_MAX];
+    if (__system_property_get("debug.porthub.hades.bc7", text) > 0) return atoi(text) == 0;
+    // Hades instalado con paquetes BC3 (porthub.properties bc3=on, exportado por DriverStart):
+    // un driver puede anunciar BC7 y el motor buscaría Packages/720p, que no están descargados.
+    const char *bc3 = getenv("PORTHUB_HADES_BC3");
+    return bc3 && bc3[0] && bc3[0] != '0';
 }
 static void format_properties(VkPhysicalDevice gpu, VkFormat format, VkFormatProperties *out)
 {

@@ -336,8 +336,8 @@ PortHub updates itself (`AppUpdater.kt`): on start it checks this repo's latest 
 switchable in Settings) and offers to install it. For each release, raise `versionCode` and `versionName` in
 `app/build.gradle.kts`, tag it `v<versionName>` and attach the APK with `arm64` in its name
 (`PortHub-<version>-arm64.apk`). Drafts and pre-releases aren't offered.
-Release builds also need `-Pporthub.hadesAssets=<folder>` (see `tools/hades-runner`), or Hades I is left out of the APK,
-and `-Pporthub.reportsUrl=https://reports.needsome.space`, or PortHub can't send reports.
+Release builds include the bundled Hades I runner (`app/src/main/assets/hades/`; see `tools/hades-runner`) and need
+`-Pporthub.reportsUrl=https://reports.needsome.space`, or PortHub can't send reports.
 
 | Path | What it does |
 | --- | --- |

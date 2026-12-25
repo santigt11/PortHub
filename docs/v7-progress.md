@@ -29,9 +29,8 @@ recorded separately.
   signed with the same key, so losing that key would strand every installed copy. Phase 9 plans a release key and its
   migration; until then, releases must come from the same computer.
 - The baseline build and the 0.3.13 release build have the same signer, so it can update installed copies.
-- Release builds need `-Pporthub.hadesAssets=<folder>` with the generated Hades I runner and recipe. Without it the build
-  succeeds but leaves Hades I out; that was the only difference in file names between the two builds. The folder isn't in the
-  repository (0.3.13 used `B:/Work/darkwood-port/hadesassets`).
+- Release builds need `-Pporthub.reportsUrl=...` for the report server. The Hades I runner and recipe are now bundled
+  under `app/src/main/assets/hades/`, so normal builds include Hades I.
 
 ### Recipe schema
 

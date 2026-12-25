@@ -54,18 +54,11 @@ android {
     sourceSets.getByName("test").java.srcDirs("../tools/hades-runner/installer", "../tools/bridge/java")
     // The touch controls are drawn by the same code in PortHub's editor and in the games' apps.
     sourceSets.getByName("main").java.srcDir("../tools/bridge/touch")
-    // Supply the generated runner and recipe together, without any Steam game files.
-    providers.gradleProperty("porthub.hadesAssets").orNull?.let { assetsDir ->
-        val root = file(assetsDir)
-        require(listOf("runner.apk", "recipe.json").all { root.resolve("hades/$it").isFile }) {
-            "Generate the Hades assets with tools/hades-runner/package_probe.py before building."
-        }
-        listOf("debug", "release").forEach { variant ->
-            sourceSets.getByName(variant).apply {
-                assets.srcDir(root)
-                manifest.srcFile("src/hades/AndroidManifest.xml")
-                res.srcDir("src/hades/res")
-            }
+    // Los proveedores de documentos/ficheros que necesita Hades van siempre en la app.
+    listOf("debug", "release").forEach { variant ->
+        sourceSets.getByName(variant).apply {
+            manifest.srcFile("src/hades/AndroidManifest.xml")
+            res.srcDir("src/hades/res")
         }
     }
     packaging {

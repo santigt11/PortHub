@@ -512,30 +512,8 @@ class Actions(private val ctx: Context) {
         recipe.data.target?.let { s.files.placedBuild(it)?.request?.branch } ?: s.files.downloadedBranch(game)
 
     /** The build [recipe] needs of [game]. */
-    /** [recipe] with the files this device's graphics driver needs. Sync, for UI checks only. */
-    private fun fitted(recipe: Recipe) = HadesSetup.fitted(recipe, s.device.profile.value.bc7)
-
-    /**
-     * The recipe to use for downloading/building: for Hades, waits for the driver probe and refuses to guess BC7.
-     * Computed once per setup/download so every step asks for the same texture package.
-     */
-    private suspend fun setupRecipe(recipe: Recipe, key: String): Recipe {
-        if (recipe.hadesAudio == null) return recipe
-        s.jobs.update(key) { it.copy(progress = null, message = "Checking the graphics driver") }
-        var profile = s.device.ensureProbed(requireBc7 = true)
-        if (profile.bc7 == null) {
-            s.jobs.update(key) { it.copy(message = "Checking the graphics driver again") }
-            profile = s.device.rescan()
-        }
-        val bc7 = profile.bc7 ?: error(
-            "Couldn't check whether this device's Vulkan driver can read BC7 textures. " +
-                "Hades needs that to choose the right texture package. Try again in a moment."
-        )
-        return HadesSetup.fittedChecked(recipe, bc7)
-    }
-
     fun requestFor(recipe: Recipe, game: LibraryGame): BuildRequest {
-        val request = fitted(recipe).buildRequest(game, branchFor(recipe, game))
+        val request = recipe.buildRequest(game, branchFor(recipe, game))
         return if (ownFolder(recipe, game) == null) request else request.copy(files = LocalCheck.wanted(recipe), local = true)
     }
 
@@ -553,7 +531,7 @@ class Actions(private val ctx: Context) {
                 val builds = HashMap<String, dev.porthub.vault.LocalBuild>()
                 val tries = (if (only != null) listOf(only) else LocalCheck.candidates(paths, s.recipes.forGame(game)).sortedByDescending { it.verified }).mapNotNull { recipe ->
                     ensureActive()
-                    val request = fitted(recipe).buildRequest(game, "public").copy(files = LocalCheck.wanted(recipe), local = true)
+                    val request = recipe.buildRequest(game, "public").copy(files = LocalCheck.wanted(recipe), local = true)
                     fun LocalMatch.whatThereIs() = try {
                         LocalCheck.find(listing.files, recipe, request, game.name, anyway = true, read = listing::read).let { copy(bytes = it.bytes, missing = it.missing, build = it) }
                     } catch (e: java.io.IOException) { this }
@@ -675,7 +653,7 @@ class Actions(private val ctx: Context) {
             recorded(game, recipe) {
                 preflight(recipe, key)
                 s.journal.step(recipe.id, SetupStep.BUILD)
-                val apk = HadesSetup.rebuild(ctx, recipe, s.embedBuilder) { m -> s.jobs.update(key) { it.copy(message = m) } }
+                val apk = HadesSetup.rebuild(ctx, recipe, s.embedBuilder, s.icons) { m -> s.jobs.update(key) { it.copy(message = m) } }
                 s.journal.step(recipe.id, SetupStep.INSTALL)
                 installHades(apk, key)
                 recordDone(recipe)
@@ -727,7 +705,7 @@ class Actions(private val ctx: Context) {
         game: LibraryGame, recipe: Recipe, refreshSteam: Boolean, key: String, provider: dev.porthub.providers.PortProvider, journal: dev.porthub.setup.SetupJournal,
     ): String {
             unqueue(recipe, key)
-            val prepared = setupRecipe(recipe, key)
+            val prepared = recipe
             val ready = provider.ready(Host(game, prepared, key), refreshSteam)
             if (prepared.needsGameFiles && !ready) {
                 val own = ownFolder(prepared, game)
@@ -1685,14 +1663,14 @@ class Actions(private val ctx: Context) {
                 val intact = intactSteamDownload(game, recipe, request, key)
                 s.steamDownloads.download(
                     game.steamAppId!!, dir, recipe.steam.os, branch, recipe.steam.osArch, recipe.steam.depots,
-                    files = fitted(recipe).steam.files,
+                    files = recipe.steam.files,
                     previousRunCompleted = intact, onProgress = progress, onSize = size,
                     onReady = {
                         s.files.markStarted(game)
                         if (recipe.hadesAudio != null) HadesSetup.invalidate(ctx)
                     },
                 )
-                val build = SteamBuilds.read(dir, fitted(recipe).steam.files)
+                val build = SteamBuilds.read(dir, recipe.steam.files)
                 // Without Steam's list the download still works; its files are just all checked again next time.
                 if (build == null) dev.porthub.diagnostics.Log.w("PortHub", "Steam's file list for ${game.key} couldn't be read")
                 val record = BuildRecord.of(request, build ?: StoreBuild(), accountOf(game), System.currentTimeMillis())
@@ -1889,7 +1867,7 @@ class Actions(private val ctx: Context) {
     private suspend fun checkedBuild(game: LibraryGame, recipe: Recipe, key: String): BuildRecord? = withContext(Dispatchers.IO) {
         if (game.store == Store.BACKUP) return@withContext null
         check(s.files.isDownloaded(game)) { "The game files aren't fully downloaded yet. Download them first." }
-        val prepared = setupRecipe(recipe, key)
+        val prepared = recipe
         val request = prepared.buildRequest(game, branchFor(recipe, game))
         val record = s.files.record(game)
             ?: (if (game.store == Store.STEAM && !request.local) adoptSteamDownload(game, recipe, request, key) else null)
@@ -1954,7 +1932,7 @@ class Actions(private val ctx: Context) {
         }
 
         override val hades = object : dev.porthub.providers.HadesTools {
-            private fun plan() = s.placer.plan(s.files.dir(game), fitted(recipe).data)
+            private fun plan() = s.placer.plan(s.files.dir(game), recipe.data)
             override fun incompatibility() = HadesSetup.incompatibility(ctx)
             override fun filesKnown(): Boolean {
                 if (!s.files.isDownloadedFor(game, requestFor(recipe, game))) return false

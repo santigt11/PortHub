@@ -2,8 +2,8 @@
 # one. For a branch without one, start it by hand:
 #   gh workflow run build.yml --ref <branch>
 #
-# The app it builds isn't kept: it's signed with a key made up for that run, so it couldn't update anyone's PortHub, and
-# it has no Hades runner (see tools/hades-runner). Releases are built on the maintainer's computer.
+# The app it builds isn't kept: it's signed with a key made up for that run, so it couldn't update anyone's PortHub.
+# Releases are built on the maintainer's computer.
 name: Build and test
 
 on:

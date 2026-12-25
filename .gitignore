@@ -5,6 +5,7 @@ local.properties
 *.iml
 .kotlin/
 *.apk
+!app/src/main/assets/hades/runner.apk
 *.aab
 *.jks
 *.keystore

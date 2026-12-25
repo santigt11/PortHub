@@ -91,14 +91,16 @@ PortHub can give the runner a Vulkan driver the player imported (Settings → Gr
 
 ## Opt-in PortHub build
 
-After the CMake build, use an empty, dedicated asset directory outside the checkout. Run the Python command from tools/hades-runner and Gradle from the repository root.
+After the CMake build, generate the bundled assets with `--assets app/src/main/assets`; a normal Gradle build includes them. Only `runner.apk` and `recipe.json` are tracked (no game files).
 
 ```sh
-python package_probe.py build/probe --assets "$HADES_ASSETS"
-./gradlew :app:assembleRelease -Pporthub.deviceOnly=true "-Pporthub.hadesAssets=$HADES_ASSETS"
+cmake --build tools/hades-runner/build/probe
+ANDROID_HOME="$ANDROID_HOME" python package_probe.py tools/hades-runner/build/probe \
+    --ndk 27.2.12479018 --assets app/src/main/assets
+./gradlew :app:assembleRelease -Pporthub.deviceOnly=true
 ```
 
-The resulting PortHub build offers Set up for Steam app 1145360 on arm64 Android 12 or later. PortHub downloads the selected files, obtains the pinned Android FMOD libraries, and signs a small runner APK with an inventory of SHA-256 digests. Android may prompt to confirm installation. PortHub grants read access to the Hades download while the runner copies and verifies it. Keep space for both the download and private copy (about 8 GiB total plus overhead). The player never needs to pick a folder or configure Box64. A failed import can retry from PortHub and skips verified files. Saves live in the runner's private Users directory. Uninstalling the runner deletes those saves.
+Rebuild `runner.apk` and copy `recipe.json` whenever `tools/hades-runner` changes, then commit both under `app/src/main/assets/hades/`. The resulting PortHub build offers Set up for Steam app 1145360 on arm64 Android 12 or later. PortHub downloads the selected files, obtains the pinned Android FMOD libraries, and signs a small runner APK with an inventory of SHA-256 digests. Android may prompt to confirm installation. PortHub grants read access to the Hades download while the runner copies and verifies it. Keep space for both the download and private copy (about 8 GiB total plus overhead). The player never needs to pick a folder or configure Box64. A failed import can retry from PortHub and skips verified files. Saves live in the runner's private Users directory. Uninstalling the runner deletes those saves.
 
 ## Reinstalling and updating
 
@@ -128,7 +130,7 @@ The Retroid test loaded a live Steam Cloud profile into the House of Hades. With
 
 ## Touch controls
 
-The activity hosts PortHub's `TouchOverlay` when `porthub.properties` has `touch=on` (HadesSetup writes it). `input.c` exposes `nativePad`, `nativeTouch` and `nativeSuspend`: the virtual pad is merged with the physical controller and the free finger updates `m0_pad.touch_x/y/down` for the SDL mouse state. While the quick menu is open input is held back and the virtual state zeroed. Rebuild the runner APK with `package_probe.py --assets` and the build with `-Pporthub.hadesAssets=...`; existing installs need Set up again to receive the new runner.
+The activity hosts PortHub's `TouchOverlay` when `porthub.properties` has `touch=on` (HadesSetup writes it). `input.c` exposes `nativePad`, `nativeTouch` and `nativeSuspend`: the virtual pad is merged with the physical controller and the free finger updates `m0_pad.touch_x/y/down` for the SDL mouse state. While the quick menu is open input is held back and the virtual state zeroed. Rebuild the runner APK with `package_probe.py --assets app/src/main/assets`; existing installs can use Update runner or Set up again to receive the new runner.
 
 ## Launcher icon and Back button
 

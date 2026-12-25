@@ -7,7 +7,7 @@ Checks an APK before it's published as a PortHub release:
   - that version is newer than the latest release on GitHub, in both name and code
   - its version code is above every preview's too, so that a preview can move to it
   - for a preview ("0.5.0-preview.1"): its exact source is on GitHub under its tag, as the GPL asks (docs/supporter-preview.md)
-  - it has the Hades runner, which a build without -Pporthub.hadesAssets leaves out
+  - it has the Hades runner bundled in app/src/main/assets/hades/
   - it knows the report server, which a build without -Pporthub.reportsUrl doesn't (0.5.0 went out like that)
 
 Usage: python3 tools/check_release.py dist/PortHub-X-arm64.apk
@@ -106,7 +106,7 @@ def main(apk):
         problems.append(f"it's for {', '.join(sorted(abis))}; build with -Pporthub.deviceOnly=true")
     for f in ("assets/hades/runner.apk", "assets/hades/recipe.json"):
         if f not in files:
-            problems.append(f"{f} is missing; build with -Pporthub.hadesAssets")
+            problems.append(f"{f} is missing; the build isn't bundling app/src/main/assets/hades/")
 
     if not any(REPORTS.encode() in archive.read(f) for f in files if re.fullmatch(r"classes\d*\.dex", f)):
         problems.append(f"it can't send reports; build with -Pporthub.reportsUrl={REPORTS}")
