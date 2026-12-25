@@ -23,6 +23,15 @@ class ItbTemplateTest {
             .listFiles { f -> f.name.endsWith(".apk") }
             ?.firstOrNull()?.let(::ZipFile)
 
+    @Test fun theKeyboardHidesTheTouchPad() {
+        val activity = File("../tools/itb-runner/template/java/dev/porthub/itbprobe/GameActivity.java").readText()
+        assertTrue(activity.contains("touch.typing(on)"))
+        val manifest = File("../tools/itb-runner/template/AndroidManifest.xml").readText()
+        assertTrue(manifest.contains("stateAlwaysHidden|adjustNothing"))
+        val overlay = File("../tools/bridge/touch/dev/porthub/touch/TouchOverlay.java").readText()
+        assertTrue(overlay.contains("FLAG_ALT_FOCUSABLE_IM"))
+    }
+
     @Test fun runnerLibrariesGoUnderTheArm64LibDirectory() {
         assertEquals("lib/arm64-v8a/libporthub_itb.so", TemplateApk.libPath("libporthub_itb.so"))
         assertEquals("lib/arm64-v8a/libfmod.so", TemplateApk.libPath("lib/arm64-v8a/libfmod.so"))

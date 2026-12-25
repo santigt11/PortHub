@@ -219,6 +219,8 @@ public final class GameActivity extends NativeActivity {
         keyboard = new SoftKeyboard(this, new SoftKeyboard.Listener() {
             @Override public void text(String text) { nativeText(text); }
             @Override public void key(int keyCode, boolean down) { nativeKey(keyCode, down); }
+            // While the keyboard is up the touch pad must not sit over it or swallow its touches.
+            @Override public void typing(boolean on) { if (touch != null) touch.typing(on); }
         });
     }
 

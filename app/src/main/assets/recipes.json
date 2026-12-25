@@ -5366,7 +5366,7 @@
         }
       },
       "experimental": true,
-      "notes": "Runs the game's Linux build with PortHub's Box64 + SDL2/gl4es/FMOD runner on OpenGL ES 2: no Wine, no Vulkan driver selection. The game files move to Internal storage/PortHub/Into the Breach/Game (about 530 MB) and saves go to Internal storage/PortHub/Into the Breach/Saves/IntoTheBreach, so they survive reinstalling the app. Needs a 64-bit ARM device, Android 12 or later and OpenGL ES 2.0. Use a controller or the on-screen touch gamepad; the phone's keyboard opens only while a name field is being edited. On first set up PortHub builds the app on the device and downloads FMOD's two Android libraries (from a public release). The runner needs a device test; its Box64/gl4es path was prepared as a standalone probe. arm64, Android 12+."
+      "notes": "Runs the game's Linux build with PortHub's Box64 + SDL2/gl4es/FMOD runner on OpenGL ES 2: no Wine, no Vulkan driver selection. The game files move to Internal storage/PortHub/Into the Breach/Game (about 530 MB) and saves go to Internal storage/PortHub/Into the Breach/Saves/IntoTheBreach, so they survive reinstalling the app. Needs a 64-bit ARM device, Android 12 or later and OpenGL ES 2.0. Use a controller or the on-screen touch gamepad; the phone's keyboard opens only while a name field is being edited. On first set up PortHub builds the app on the device and downloads FMOD's two Android libraries (from a public release). The runner uses tuned Box64 dynarec defaults with a persistent JIT cache written when the game pauses. It has been tested on device with performance captures (menu and missions); it is still marked experimental pending broader validation. arm64, Android 12+."
     }
   ]
 }
