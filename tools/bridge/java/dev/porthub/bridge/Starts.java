@@ -60,8 +60,8 @@ public final class Starts {
     /** The game got going, or the player left it. */
     public static void ok(Context c) { file(c, STARTING).delete(); }
 
-    /** It stayed on screen for a minute. */
-    public static void ran(Context c) { write(c, RAN, "1"); }
+    /** It stayed on screen for a minute: the start got going, so a later forced stop is not a crash. */
+    public static void ran(Context c) { write(c, RAN, "1"); ok(c); }
 
     /** Where the engine's own code can do the same as [ok], and say which driver it got. */
     public static String startingFile(Context c) { return file(c, STARTING).getPath(); }
