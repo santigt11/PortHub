@@ -92,15 +92,33 @@ static int print(u64 flags, FILE *f, const char *fmt, void *locale, const u64 *a
 #include <sys/stat.h>
 #include <unistd.h>
 static int io_prefetch_mode(void);
+static int io_diag_on(void);
 static int seek32(FILE *f, int32_t offset, int whence) { return fseek(f, offset, whence); }
+static int stdio_diag_on(void)
+{
+    static int on = -1;
+    if (on < 0) { char v[PROP_VALUE_MAX]; on = __system_property_get("debug.porthub.hades.diag", v) > 0 && v[0] == '1'; }
+    return on;
+}
+static unsigned long long sio_opens, sio_freads, sio_bytes, sio_read_ns;
+void hades_stdio_take_stats(unsigned long long *opens, unsigned long long *freads,
+                            unsigned long long *bytes, unsigned long long *read_ns)
+{
+    *opens = __atomic_exchange_n(&sio_opens, 0, __ATOMIC_RELAXED);
+    *freads = __atomic_exchange_n(&sio_freads, 0, __ATOMIC_RELAXED);
+    *bytes = __atomic_exchange_n(&sio_bytes, 0, __ATOMIC_RELAXED);
+    *read_ns = __atomic_exchange_n(&sio_read_ns, 0, __ATOMIC_RELAXED);
+}
+
 static FILE *open_wide(const WCHAR16 *name, const WCHAR16 *mode, int share)
 {
     (void)share;
+    if (stdio_diag_on()) __atomic_add_fetch(&sio_opens, 1, __ATOMIC_RELAXED);
     char *path = map_path(name);
     char *m = w2u(mode, -1);
     FILE *file = NULL;
     struct stat st;
-    if (!strncmp(path, "Content/", 8)) fprintf(stderr, "[io] %s %s\n", path, m);
+    if (!strncmp(path, "Content/", 8) && io_diag_on()) fprintf(stderr, "[io] %s %s\n", path, m);
     if (strstr(path, "../") || (*path == '/' &&
         (strncmp(path, shim_root(), strlen(shim_root())) || path[strlen(shim_root())] != '/')))
         errno = EACCES;
@@ -165,12 +183,20 @@ static void io_stream_desc(FILE *f, char *buf, size_t cap)
 }
 static size_t kd_fread(void *ptr, size_t size, size_t n, FILE *stream)
 {
-    if (!io_diag_on()) return fread(ptr, size, n, stream);
+    int diag = stdio_diag_on();
+    int io = io_diag_on();
+    if (!diag && !io && io_prefetch_mode() < 3) return fread(ptr, size, n, stream);
     long long t0 = io_mono_ns();
     size_t r = fread(ptr, size, n, stream);
-    double ms = (io_mono_ns() - t0) / 1e6;
+    long long el = io_mono_ns() - t0;
+    double ms = el / 1e6;
     size_t bytes = r * size;
-    if (ms >= 5.0 || bytes >= (2u << 20)) {
+    if (diag) {
+        __atomic_add_fetch(&sio_freads, 1, __ATOMIC_RELAXED);
+        __atomic_add_fetch(&sio_bytes, bytes, __ATOMIC_RELAXED);
+        __atomic_add_fetch(&sio_read_ns, (unsigned long long)el, __ATOMIC_RELAXED);
+    }
+    if (io && (ms >= 5.0 || bytes >= (2u << 20))) {
         char desc[256]; io_stream_desc(stream, desc, sizeof desc);
         long off = (long)ftello(stream) - (long)bytes;
         __android_log_print(ANDROID_LOG_INFO, "hades_io", "FREAD %s off=%ld bytes=%zu %.2fms", desc, off, bytes, ms);

@@ -3,6 +3,8 @@
 #include "shim.h"
 #include <unistd.h>
 #include <dlfcn.h>
+#include <time.h>
+#include <sys/system_properties.h>
 #include <android/log.h>
 #include <android/native_window.h>
 
@@ -161,6 +163,25 @@ void display_set_frame_rate(int fps)
     __android_log_print(ANDROID_LOG_INFO, "hades_frame", "window frame rate %d rc=%d", fps, rc);
 }
 
+static unsigned long long peek_calls, peek_sleeps, peek_sleep_ns;
+static int peek_diag_on(void)
+{
+    static int on = -1;
+    if (on < 0) { char v[PROP_VALUE_MAX]; on = __system_property_get("debug.porthub.hades.diag", v) > 0 && v[0] == '1'; }
+    return on;
+}
+void display_peek_take_stats(unsigned long long *calls, unsigned long long *sleeps, unsigned long long *sleep_ns)
+{
+    *calls = __atomic_exchange_n(&peek_calls, 0, __ATOMIC_RELAXED);
+    *sleeps = __atomic_exchange_n(&peek_sleeps, 0, __ATOMIC_RELAXED);
+    *sleep_ns = __atomic_exchange_n(&peek_sleep_ns, 0, __ATOMIC_RELAXED);
+}
+static int peek_adaptive_on(void)
+{
+    static int on = -1;
+    if (on < 0) { char v[PROP_VALUE_MAX]; on = __system_property_get("debug.porthub.hades.peek", v) > 0 && v[0] == '1'; }
+    return on;
+}
 static int peek(void)
 {
     if (!active && wndproc) {
@@ -171,7 +192,32 @@ static int peek(void)
     }
     // Este shim no tiene cola de mensajes: el motor bombea con PeekMessageA en un bucle
     // cerrado. Sin ceder el hilo, un núcleo queda al 100 %; 1 ms sobra para mensajes.
-    usleep(1000);
+    // Modo adaptativo (debug.porthub.hades.peek=1): dormir solo si esta llamada llega
+    // <250 µs tras salir de la anterior (bucle cerrado real); si el motor hizo trabajo
+    // entre medias, el sueño solo añade latencia.
+    static long long last_return_ns;
+    long long now_ns = 0;
+    int diag = peek_diag_on();
+    if (diag || peek_adaptive_on()) {
+        struct timespec ts; clock_gettime(CLOCK_MONOTONIC, &ts);
+        now_ns = (long long)ts.tv_sec * 1000000000LL + ts.tv_nsec;
+    }
+    __atomic_add_fetch(&peek_calls, 1, __ATOMIC_RELAXED);
+    int sleep_ms = 1;
+    if (peek_adaptive_on() && last_return_ns && now_ns && now_ns - last_return_ns >= 250000LL) sleep_ms = 0;
+    if (sleep_ms) {
+        long long t0 = diag ? now_ns : 0;
+        usleep(1000);
+        if (diag) {
+            struct timespec ts; clock_gettime(CLOCK_MONOTONIC, &ts);
+            long long done = (long long)ts.tv_sec * 1000000000LL + ts.tv_nsec;
+            __atomic_add_fetch(&peek_sleeps, 1, __ATOMIC_RELAXED);
+            __atomic_add_fetch(&peek_sleep_ns, (unsigned long long)(done - t0), __ATOMIC_RELAXED);
+            last_return_ns = done;
+        }
+    } else if (diag) {
+        last_return_ns = now_ns;
+    }
     return 0;
 }
 int has_window;

@@ -701,6 +701,9 @@ static void draw(VkCommandBuffer c, u32 n, u32 instances, u32 first, int offset,
 }
 void input_frame(void);
 // Foto de proceso/hilos para hades_diag: CPU por hilo (ticks), RSS/swap, fallos de pagina e I/O.
+void display_peek_take_stats(unsigned long long *calls, unsigned long long *sleeps, unsigned long long *sleep_ns);
+void hades_stdio_take_stats(unsigned long long *opens, unsigned long long *freads,
+                            unsigned long long *bytes, unsigned long long *read_ns);
 struct thread_prev { int tid; unsigned long long ticks; char comm[24]; };
 static struct thread_prev prev_threads[96];
 static int n_prev_threads;
@@ -814,20 +817,44 @@ static void diag_snapshot(void)
             strncat(top, piece, sizeof top - strlen(top) - 1);
         }
     }
+    unsigned long long peek_calls = 0, peek_sleeps = 0, peek_sleep_ns = 0;
+    unsigned long long stdio_opens = 0, stdio_freads = 0, stdio_bytes = 0, stdio_read_ns = 0;
+    display_peek_take_stats(&peek_calls, &peek_sleeps, &peek_sleep_ns);
+    hades_stdio_take_stats(&stdio_opens, &stdio_freads, &stdio_bytes, &stdio_read_ns);
     unsigned long long fn = diag_frame_n;
-    DIAG_LOG("DIAG submit=%llu/%.1fms fence=%llu/%.1fms pipe=%llu/%.1fms create=%llu/%.1fms image=%llu/%.1fms copyimg=%llu/%.1fms majflt=%llu rssKB=%ld swapKB=%ld rchar=%llu readB=%llu wchar=%llu writeB=%llu threads:%s frames=%llu avgdt=%.1f avgap=%.1f avgacq=%.1f hist=%llu/%llu/%llu/%llu/%llu/%llu/%llu",
+    DIAG_LOG("DIAG submit=%llu/%.1fms fence=%llu/%.1fms pipe=%llu/%.1fms create=%llu/%.1fms image=%llu/%.1fms copyimg=%llu/%.1fms majflt=%llu rssKB=%ld swapKB=%ld rchar=%llu readB=%llu wchar=%llu writeB=%llu threads:%s frames=%llu avgdt=%.1f avgap=%.1f avgacq=%.1f hist=%llu/%llu/%llu/%llu/%llu/%llu/%llu peek=%llu/%llu/%.1fms open=%llu fread=%llu/%.1fMB/%.1fms",
              submit_n, submit_ns / 1e6, fence_n, fence_ns / 1e6, pipe_n, pipe_ns / 1e6,
              create_n, create_ns / 1e6, image_n, image_ns / 1e6, copyimg_n, copyimg_ns / 1e6,
              majflt >= prev_majflt ? majflt - prev_majflt : 0, rss_kb, swap_kb,
              rchar - prev_rchar, readb - prev_readb, wchar - prev_wchar, writeb - prev_writeb, top,
              fn, fn ? diag_dt_sum / (double)fn / 1e6 : 0, fn ? diag_gap_sum / (double)fn / 1e6 : 0,
              fn ? diag_acq_sum / (double)fn / 1e6 : 0,
-             diag_hist[0], diag_hist[1], diag_hist[2], diag_hist[3], diag_hist[4], diag_hist[5], diag_hist[6]);
+             diag_hist[0], diag_hist[1], diag_hist[2], diag_hist[3], diag_hist[4], diag_hist[5], diag_hist[6],
+             peek_calls, peek_sleeps, peek_sleep_ns / 1e6,
+             stdio_opens, stdio_freads, stdio_bytes / 1048576.0, stdio_read_ns / 1e6);
     diag_dt_sum = diag_gap_sum = diag_acq_sum = diag_frame_n = 0;
     memset(diag_hist, 0, sizeof diag_hist);
     prev_majflt = majflt; prev_rchar = rchar; prev_readb = readb; prev_wchar = wchar; prev_writeb = writeb;
     memcpy(prev_threads, cur, sizeof cur);
     n_prev_threads = ncur;
+    // Detalle de memoria cada ~60 s (12 snapshots) solo con debug.porthub.hades.mem=1.
+    static int mem_on = -1, mem_ticks;
+    if (mem_on < 0) { char v[PROP_VALUE_MAX]; mem_on = __system_property_get("debug.porthub.hades.mem", v) > 0 && v[0] == '1'; }
+    if (mem_on && ++mem_ticks % 12 == 0) {
+        long mrss = 0, mpss = 0, mswap = 0, manon = 0, mdirty = 0, v;
+        FILE *mf = fopen("/proc/self/smaps_rollup", "r");
+        if (mf) {
+            while (fgets(buf, sizeof buf, mf)) {
+                if (sscanf(buf, "Rss: %ld", &v) == 1) mrss = v;
+                else if (sscanf(buf, "Pss: %ld", &v) == 1) mpss = v;
+                else if (sscanf(buf, "Swap: %ld", &v) == 1) mswap = v;
+                else if (sscanf(buf, "Anonymous: %ld", &v) == 1) manon = v;
+                else if (sscanf(buf, "Private_Dirty: %ld", &v) == 1) mdirty = v;
+            }
+            fclose(mf);
+        }
+        DIAG_LOG("MEM rssKB=%ld pssKB=%ld swapKB=%ld anonKB=%ld dirtyKB=%ld", mrss, mpss, mswap, manon, mdirty);
+    }
 }
 
 static void copy_to_image(VkCommandBuffer cmd, VkBuffer src, VkImage dst, VkImageLayout layout,
