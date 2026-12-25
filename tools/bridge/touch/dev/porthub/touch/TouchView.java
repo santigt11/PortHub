@@ -5,6 +5,7 @@ import android.content.Context;
 import android.graphics.Canvas;
 import android.graphics.Paint;
 import android.graphics.RectF;
+import java.util.Arrays;
 import android.view.HapticFeedbackConstants;
 import android.view.MotionEvent;
 import android.view.View;
@@ -26,6 +27,9 @@ public class TouchView extends View {
     private static final int FILL = 0xFF6A5577, EDGE = 0xFFC9B2F5, SELECTED = 0xFFFFFFFF, MENU = 0xFF7C4DC4;
     private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final RectF box = new RectF();
+    private final RectF dirty = new RectF();
+    /** What was last drawn, to redraw only on a visible change. */
+    private int[] look;
     private final TouchEngine engine;
     private final Listener listener;
     private TouchEdit edit;
@@ -94,8 +98,45 @@ public class TouchView extends View {
             default: release(); return true;   // cancelled
         }
         listener.pad(engine.buttons(), engine.axes());
-        invalidate();
+        redrawIfChanged();
         return true;
+    }
+
+    /** Pressed buttons and stick knobs (to a quarter pixel): everything the drawing depends on. */
+    private int[] look() {
+        TouchProfile p = engine.profile();
+        int[] v = new int[p.controls.size() * 3];
+        int at = 0;
+        for (TouchControl c : p.controls) {
+            boolean pressed = engine.pressed(c);
+            v[at++] = pressed ? 1 : 0;
+            float[] k = pressed && TouchControl.STICK.equals(c.kind) ? engine.knob(c) : null;
+            v[at++] = k == null ? 0 : Math.round(k[0] * engine.halfWidth(c) * 0.6f * 4);
+            v[at++] = k == null ? 0 : Math.round(k[1] * engine.halfHeight(c) * 0.6f * 4);
+        }
+        return v;
+    }
+
+    /** A touch that changes no control's look (e.g. a finger moving over the game) costs no redraw. */
+    private void redrawIfChanged() {
+        int[] now = look();
+        int[] old = look;
+        look = now;
+        if (old != null && old.length == now.length && Arrays.equals(old, now)) return;
+        if (old == null || old.length != now.length) { invalidate(); return; }
+        dirty.setEmpty();
+        TouchProfile p = engine.profile();
+        float density = getResources().getDisplayMetrics().density;
+        for (int i = 0, at = 0; i < p.controls.size(); i++, at += 3) {
+            if (old[at] == now[at] && old[at + 1] == now[at + 1] && old[at + 2] == now[at + 2]) continue;
+            TouchControl c = p.controls.get(i);
+            float x = engine.x(c), y = engine.y(c), w = engine.halfWidth(c), h = engine.halfHeight(c);
+            float m = Math.max(w, h) * 0.3f + density * 2;
+            dirty.union(x - w - m, y - h - m, x + w + m, y + h + m);
+        }
+        if (dirty.isEmpty()) invalidate();
+        else invalidate((int) Math.floor(dirty.left), (int) Math.floor(dirty.top),
+                (int) Math.ceil(dirty.right), (int) Math.ceil(dirty.bottom));
     }
 
     private boolean drag(MotionEvent e, int i, int id) {
@@ -131,6 +172,7 @@ public class TouchView extends View {
 
     @Override protected void onDraw(Canvas canvas) {
         if (edit != null && engine.profile() != edit.profile()) engine.use(edit.profile());
+        look = look();
         TouchProfile p = engine.profile();
         for (TouchControl c : p.controls) {
             boolean menu = TouchControl.MENU.equals(c.kind);
