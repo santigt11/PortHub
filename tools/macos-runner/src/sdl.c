@@ -113,7 +113,7 @@ static int gc_type(void *c) { (void)c; return 2; }   // SDL_CONTROLLER_TYPE_XBOX
 static const char *gc_name(void *c) { (void)c; return "Xbox Controller"; }
 static int gc_rumble(void *c, uint16_t lo, uint16_t hi, uint32_t ms) { (void)c; (void)lo; (void)hi; (void)ms; return 0; }
 static int js_power(void *j) { (void)j; return 4; }   // SDL_JOYSTICK_POWER_WIRED
-static uint32_t js_button(void *j, int b) { (void)j; (void)b; return 0; }
+static uint32_t js_button(void *j, int b) { return IS_CTL(j) ? (uint32_t)btn_now(b) : 0; }   // same Xbox bit numbering as the controller getter
 static int32_t js_devinstance(int i) { return i == 0 ? 0 : -1; }
 static int32_t js_instance(void *j) { (void)j; return 0; }
 struct guid { uint8_t d[16]; };
