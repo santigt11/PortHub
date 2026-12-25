@@ -235,6 +235,27 @@ class ApkInstaller(private val context: Context, private val http: OkHttpClient)
         context.packageManager.getPackageInfo(pkg, 0); true
     }.getOrDefault(false)
 
+    @Volatile private var installedCache: Set<String> = emptySet()
+    @Volatile private var installedCacheAt = 0L
+
+    /**
+     * Every installed package, from one query kept for a minute. Asking PackageManager per recipe on the main
+     * thread made returning to the library (which rechecks every port) hitch for hundreds of milliseconds.
+     */
+    fun installedPackagesCached(maxAgeMs: Long = 60_000L): Set<String> {
+        if (installedCacheAt != 0L && System.currentTimeMillis() - installedCacheAt in 0 until maxAgeMs) return installedCache
+        return refreshInstalledPackagesBlocking()
+    }
+
+    fun refreshInstalledPackagesBlocking(): Set<String> {
+        val fresh = runCatching { context.packageManager.getInstalledPackages(0).map { it.packageName }.toSet() }.getOrDefault(emptySet())
+        installedCache = fresh
+        installedCacheAt = System.currentTimeMillis()
+        return fresh
+    }
+
+    suspend fun refreshInstalledPackages(): Set<String> = withContext(Dispatchers.IO) { refreshInstalledPackagesBlocking() }
+
     /** True if [pkg] is installed but signed with none of [cert], so an APK signed with [cert] can't update it. */
     fun signedByOtherKey(pkg: String, cert: ByteArray): Boolean {
         val info = runCatching {
