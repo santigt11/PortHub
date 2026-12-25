@@ -687,7 +687,7 @@ fun GameScreen(gameKey: String, actions: Actions, onBack: () -> Unit, onOpen: (S
                 listOfNotNull(
                     "A" to "Select",
                     "B" to "Back",
-                    ("L1/R1" to "Tab").takeIf { inSettings || page in GamePage.tabs },
+                    ("LB/RB" to "Tab").takeIf { inSettings || page in GamePage.tabs },
                     ("Start" to "Play").takeIf { page in GamePage.tabs && canPlay },
                 )
             )

@@ -533,13 +533,13 @@ private fun LibraryContent(
             }
             Row(Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 12.dp, vertical = 4.dp),
                 horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                if (tabs.size > 2) KeyHint("L1")
+                if (tabs.size > 2) KeyHint("LB")
                 tabs.forEach { st ->
                     val active = storeFilter == st
                     val title = st?.label ?: if (onlyPorts && !onlyInstalled) "All ports" else "All"
                     TabLabel(if (active) "$title (${shown.size})" else title, active) { storeFilter = st }
                 }
-                if (tabs.size > 2) KeyHint("R1")
+                if (tabs.size > 2) KeyHint("RB")
                 // What narrows the list, in view: tap one to turn it off. Installed is always here, being the one used most.
                 ActiveFilter("Installed", onlyInstalled) { onlyInstalled = !onlyInstalled }
                 if (onlyFavourites) ActiveFilter("Favourites", true) { onlyFavourites = false }

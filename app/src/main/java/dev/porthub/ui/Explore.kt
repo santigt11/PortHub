@@ -146,7 +146,7 @@ internal fun DiscoverScreen(games: List<Shown>, rail: Boolean, menu: () -> Unit,
                 }
             }
         }
-        HintBar(listOf("Start" to "Menu", "L1/R1" to "Filter", "Y" to "Search", "A" to "Open"))
+        HintBar(listOf("Start" to "Menu", "LB/RB" to "Filter", "Y" to "Search", "A" to "Open"))
     }
 }
 
