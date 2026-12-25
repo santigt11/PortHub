@@ -61,7 +61,8 @@ internal fun rememberPortCheck(game: LibraryGame, recipe: Recipe?, installed: Bo
     return PortCheck(ready, status, when {
         ready == Readiness.UNFINISHED -> {
             val doing = record?.takeIf { it.status != SetupStatus.DONE && it.step != SetupStep.PREFLIGHT }?.step?.doing ?: "putting the game files in place"
-            "Setup stopped while $doing" + (record?.error?.let { ": ${it.trimEnd('.')}." } ?: ".") + " The game may not work until it's finished."
+            if (record?.status == SetupStatus.PAUSED) "Setup is paused while $doing. The game may not work until it's finished."
+            else "Setup stopped while $doing" + (record?.error?.let { ": ${it.trimEnd('.')}." } ?: ".") + " The game may not work until it's finished."
         }
         ready == Readiness.REPLACED -> "The installed app isn't the one PortHub set up: it's signed by someone else."
         status?.storage == false -> "Allow storage access when the game asks: its files are in Internal storage."
@@ -73,13 +74,19 @@ internal fun rememberPortCheck(game: LibraryGame, recipe: Recipe?, installed: Bo
 @Composable
 internal fun FailedStart(recipe: Recipe, game: LibraryGame, driver: String?, safe: Boolean, onDismiss: () -> Unit) {
     val s = PortHubApp.services
+    val mods by produceState(false, recipe.id) {
+        value = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { s.actions.modInstaller(recipe) == null && s.actions.mods(game, recipe)?.list().orEmpty().any { it.on } }
+    }
+    val back by produceState(false, recipe.id) { value = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { s.actions.previous(game, recipe)?.let { it.installed && it.fits != false } == true } }
     Card(Modifier.fillMaxWidth()) {
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Text("The last start failed", fontWeight = FontWeight.SemiBold)
             Text(
                 (if (driver != null) "The game crashed while starting with ${s.drivers.find(driver)?.name ?: "another graphics driver"}. It uses Android's own driver from now on."
                 else "The game crashed before it got going.") +
-                    if (safe) " Safe mode starts it once with the default settings. Your game files and saves stay as they are." else "",
+                    (if (safe) " Safe mode starts it once with the default settings. Your game files and saves stay as they are." else "") +
+                    (if (safe && mods) " It also turns your mods off; the game's settings turn them back on." else "") +
+                    (if (back) " If it worked before its last update, the Storage tab can put the previous version back." else ""),
                 style = MaterialTheme.typography.bodySmall,
             )
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {

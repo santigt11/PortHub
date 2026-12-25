@@ -68,7 +68,7 @@ internal fun SystemFilesCard() {
                             color = if (f.verified) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.tertiary,
                             modifier = Modifier.weight(1f),
                         )
-                        if (imported) TextButton(onClick = { scope.launch { s.systemFiles.removeImported(f) } }) { Text("Remove") }
+                        if (imported) TextButton(modifier = Modifier.buttonRing(), onClick = { scope.launch { s.systemFiles.removeImported(f) } }) { Text("Remove") }
                     }
                 }
             }
@@ -78,7 +78,7 @@ internal fun SystemFilesCard() {
             )
             error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Button(onClick = {
+                Button(modifier = Modifier.buttonRing(), onClick = {
                     scope.launch {
                         val uri = s.actions.pickFile() ?: return@launch
                         runCatching { s.systemFiles.importFile(uri) }
@@ -86,7 +86,7 @@ internal fun SystemFilesCard() {
                             .onFailure { error = it.message }
                     }
                 }, enabled = !scanning) { Text("Import file") }
-                OutlinedButton(onClick = {
+                OutlinedButton(modifier = Modifier.buttonRing(), onClick = {
                     scope.launch {
                         val tree = s.actions.pickFolder("Folder with your system files") ?: return@launch
                         val path = Backups.treeToPath(tree)
@@ -97,7 +97,7 @@ internal fun SystemFilesCard() {
                     }
                 }) { Text(if (folder == null) "Pick folder" else "Change folder") }
                 if (folder != null) {
-                    OutlinedButton(onClick = { scope.launch { s.systemFiles.rescan() } }, enabled = !scanning) { Text("Check again") }
+                    OutlinedButton(modifier = Modifier.buttonRing(), onClick = { scope.launch { s.systemFiles.rescan() } }, enabled = !scanning) { Text("Check again") }
                 }
             }
         }
@@ -119,7 +119,7 @@ internal fun SystemRequirements(requires: List<String>) {
                 kind == null -> "Also needs: $label" to MaterialTheme.colorScheme.onSurfaceVariant
                 have?.verified == true -> "✓ $label found (${have.detail})" to MaterialTheme.colorScheme.primary
                 have != null -> "? $label found, but its checksum isn't one PortHub knows (${have.file.name})" to MaterialTheme.colorScheme.tertiary
-                else -> "✗ Needs $label: ${kind.howTo}, then add it to your system files folder (Accounts)" to MaterialTheme.colorScheme.error
+                else -> "✗ Needs $label: ${kind.howTo}, then add it to your system files (Settings, System files and keys)" to MaterialTheme.colorScheme.error
             }
             Text(text, style = MaterialTheme.typography.bodySmall, color = color)
         }

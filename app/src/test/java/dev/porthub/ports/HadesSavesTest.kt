@@ -20,6 +20,14 @@ class HadesSavesTest {
             assertNull(HadesSaves.slot(bad))
     }
 
+    @Test fun readsWhenASaveWasMade() {
+        val header = java.nio.ByteBuffer.allocate(20).order(java.nio.ByteOrder.LITTLE_ENDIAN).put("SGB1".toByteArray()).putInt(7).putInt(16).putLong(1692221067).array()
+        assertEquals(1692221067000, HadesSaves.savedAt(header))
+        assertEquals(0, HadesSaves.savedAt(header.copyOf(12)))
+        assertEquals(0, HadesSaves.savedAt(save(1)))
+        assertEquals(0, HadesSaves.savedAt(header.clone().also { it[17] = 9 }))
+    }
+
     @Test fun firstInstallNeverOverwritesAndManualImportBacksUpFirst() {
         val dir = tmp.newFolder()
         val file = File(dir, name)

@@ -1,6 +1,6 @@
 package dev.porthub.steam
 
-import android.util.Log
+import dev.porthub.diagnostics.Log
 import `in`.dragonbra.javasteam.depotdownloader.DepotDownloader
 import `in`.dragonbra.javasteam.depotdownloader.IDownloadListener
 import `in`.dragonbra.javasteam.depotdownloader.data.AppItem
@@ -32,11 +32,13 @@ class SteamDownloads(private val steam: SteamManager) {
         files: List<String> = emptyList(),
         previousRunCompleted: Boolean = false,
         onReady: () -> Unit,
+        /** Gets the game's size and what of it isn't here yet, before the first byte. It throws when that won't fit. */
+        onSize: (total: Long, missing: Long) -> Unit = { _, _ -> },
         onProgress: (Float, String) -> Unit,
     ) = withContext(Dispatchers.IO) {
         val priority = steam.depotPriority.start(this)
         try {
-            transfer(appId, dir, os, branch, osArch, depots, files, previousRunCompleted, onReady, priority, onProgress)
+            transfer(appId, dir, os, branch, osArch, depots, files, previousRunCompleted, onReady, priority, onSize, onProgress)
         } finally {
             priority.close()
         }
@@ -45,7 +47,7 @@ class SteamDownloads(private val steam: SteamManager) {
     private suspend fun transfer(
         appId: Int, dir: File, os: String, branch: String, osArch: String?, depots: List<Int>,
         files: List<String>, previousRunCompleted: Boolean, onReady: () -> Unit,
-        priority: AutoCloseable, onProgress: (Float, String) -> Unit,
+        priority: AutoCloseable, onSize: (Long, Long) -> Unit, onProgress: (Float, String) -> Unit,
     ) {
         val firstLicenses = steam.awaitDownloadReady { onProgress(0f, it) }
         onProgress(0f, "Checking Steam game files…")
@@ -108,9 +110,17 @@ class SteamDownloads(private val steam: SteamManager) {
                 // Sent for every file. By the first one, all depots' file lists are here and their folders made.
                 if (message.startsWith("Allocating file: ") || message.startsWith("Validating: ")) synchronized(folders) {
                     if (folders.compareAndSet(false, true)) {
-                        clearFolders(dir, SteamBuilds.listed(dir))
+                        val listed = SteamBuilds.listed(dir)
+                        clearFolders(dir, listed)
                         depotSizes.putAll(SteamBuilds.sizes(dir, files))
                         depotCompressed.putAll(SteamBuilds.compressedSizes(dir, files))
+                        val total = depotSizes.values.sum()
+                        try {
+                            onSize(total, (total - dev.porthub.work.Space.taken(dir, listed)).coerceAtLeast(0))
+                        } catch (e: java.io.IOException) {
+                            failure = e
+                            wake.complete(Unit)
+                        }
                     }
                 }
                 report(status = message)
@@ -193,7 +203,18 @@ class SteamDownloads(private val steam: SteamManager) {
             val completion = dd.getCompletion()
             // Wake immediately on either completion or failure. The timer only checks for stalls.
             completion.whenComplete { _, _ -> wake.complete(Unit) }
+            var room = dir.usableSpace
             while (withTimeoutOrNull(2_000) { wake.await() } == null) {
+                // All folders are made before the first file, without a word about it. A slow card takes 0.3 s for each of TUNIC's
+                // thousands, longer than the limit even over several tries. Each takes up room, which shows that it's still going.
+                if (card && depotBytes.isEmpty()) {
+                    val now = dir.usableSpace
+                    if (now < room) {
+                        lastProgress.set(android.os.SystemClock.elapsedRealtime())
+                        onProgress(0f, "Making the game's folders on the SD card…")
+                    }
+                    room = now
+                }
                 if (android.os.SystemClock.elapsedRealtime() - lastProgress.get() > STALL_MS) {
                     if (retryStall(attempt, stalls, depotBytes.isNotEmpty())) {
                         stalled = true

@@ -21,7 +21,6 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -58,7 +57,7 @@ fun UpdateBanner() {
                     color = MaterialTheme.colorScheme.onPrimaryContainer,
                 )
                 if (state !is AppUpdater.State.Downloading) {
-                    TextButton(onClick = { updater.dismissed = update.version; dismissed = update.version }) { Text("Later") }
+                    TextButton(modifier = Modifier.buttonRing(), onClick = { updater.dismissed = update.version; dismissed = update.version }) { Text("Later") }
                     Button(onClick = { updater.install(update) }, modifier = Modifier.focusRing()) {
                         Text(if (state is AppUpdater.State.Failed) "Try again" else "Update")
                     }
@@ -79,7 +78,8 @@ fun UpdatesCard() {
     val updater = PortHubApp.services.updater
     val state by updater.state.collectAsStateWithLifecycle()
     var auto by remember { mutableStateOf(updater.autoCheck) }
-    val uri = LocalUriHandler.current
+    var reading by remember { mutableStateOf<AppUpdater.Update?>(null) }
+    reading?.let { u -> NotesDialog(listOf(AppUpdater.Notes(u.version, u.notes, u.page))) { reading = null } }
     Card(Modifier.fillMaxWidth()) {
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -92,7 +92,7 @@ fun UpdatesCard() {
                         style = MaterialTheme.typography.bodySmall,
                     )
                 }
-                Switch(checked = auto, onCheckedChange = { auto = it; updater.autoCheck = it })
+                Switch(modifier = Modifier.buttonRing(), checked = auto, onCheckedChange = { auto = it; updater.autoCheck = it })
             }
             when (val st = state) {
                 is AppUpdater.State.Checking -> Text("Checking…", style = MaterialTheme.typography.bodySmall)
@@ -104,11 +104,8 @@ fun UpdatesCard() {
                 }
                 is AppUpdater.State.Available -> {
                     Text("PortHub ${st.update.version} is available (${st.update.size / (1024 * 1024)} MB).", fontWeight = FontWeight.Bold)
-                    if (st.update.notes.isNotBlank()) Text(
-                        st.update.notes.lineSequence().take(8).joinToString("\n"),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
+                    // Its beginning: the window with all of it scrolls with the D-pad, a long card doesn't.
+                    if (st.update.notes.isNotBlank()) MarkdownText(st.update.notes, limit = 4)
                 }
                 AppUpdater.State.Idle -> {}
             }
@@ -116,13 +113,15 @@ fun UpdatesCard() {
                 val available = (state as? AppUpdater.State.Available)?.update
                     ?: (state as? AppUpdater.State.Failed)?.update
                 if (available != null) {
-                    Button(onClick = { updater.install(available) }) { Text("Update to ${available.version}") }
-                    OutlinedButton(onClick = { uri.openUri(available.page) }) { Text("Release notes") }
+                    Button(modifier = Modifier.buttonRing(), onClick = { updater.install(available) }) { Text("Update to ${available.version}") }
+                    OutlinedButton(modifier = Modifier.buttonRing(), onClick = { reading = available }) { Text("What's new") }
                 } else {
                     OutlinedButton(
+                        modifier = Modifier.buttonRing(),
                         onClick = updater::check,
                         enabled = state !is AppUpdater.State.Checking && state !is AppUpdater.State.Downloading,
                     ) { Text("Check now") }
+                    OutlinedButton(modifier = Modifier.buttonRing(), onClick = updater::openWhatsNew) { Text("What's new in ${updater.currentVersion}") }
                 }
             }
         }

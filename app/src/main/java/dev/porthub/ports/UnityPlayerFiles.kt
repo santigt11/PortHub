@@ -105,7 +105,7 @@ class UnityPlayerFiles(private val context: Context, private val http: OkHttpCli
         }
 
         /** What the build uses, as paths inside the package's payload (a folder ends with "/"). */
-        fun keep(spec: UnityPlayerSpec) = spec.libs + listOf(
+        fun keep(spec: UnityPlayerSpec) = spec.libs + spec.alsoKeep + listOf(
             spec.classes,
             "Variations/mono/Managed/",
             "Variations/il2cpp/Managed/",

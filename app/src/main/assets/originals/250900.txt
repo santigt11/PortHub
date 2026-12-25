@@ -1,0 +1,17 @@
+# The Binding of Isaac: Rebirth (tboi-recomp)
+changelog.txt	2744:8e9278f61ff833015260
+isaac.i386	3120460:1eb44af322d95c6a37a0
+isaac.x64	3059216:3c39c64474fba175b249
+lib32/libsteam_api.so	70036:901c13bef70b4b22d16d
+lib64/libsteam_api.so	72543:41effbf1808b75637bb4
+resources/packed/animations.a	660300:bc7238cad57ff990fe69
+resources/packed/config.a	130612:d09b634783f49ba0590a
+resources/packed/fonts.a	15061:74e86a9aee952913ec57
+resources/packed/graphics.a	17670194:9c34af476c28bcf584a5
+resources/packed/music.a	182744758:705454bd368d3fc9441d
+resources/packed/readme.txt	1055:241138bb351f522641e2
+resources/packed/rooms.a	655918:d94bf89123b9b6b1b1a7
+resources/packed/sfx.a	25333050:e1345947df1cef0ebf07
+resources/packed/videos.a	93004538:94120930a60e1953f697
+run-i386.sh	83:4df8fa11bc45db68ed57
+run-x64.sh	82:c51540e0d1800080f3f0

@@ -17,6 +17,7 @@ import kotlinx.coroutines.runBlocking
  * out of the library again (the app keeps its copy; `-e drivers none` has it go back to Android's driver). `-e safe 1` asks for a safe start.
  * `-e touch read|show|standard` prints the app's touch settings, after keeping them visible beside a controller or going back to the
  * standard ones; `-e touch check` tests how touch layouts are read. `-e access a,b` prints which of those apps have access to all files.
+ * `-e clean <text in base64>` prints the text as a report would show it.
  */
 class BridgeCheck : Instrumentation() {
     private lateinit var pkg: String
@@ -25,8 +26,10 @@ class BridgeCheck : Instrumentation() {
     private var safe = false
     private var touch: String? = null
     private var access: String? = null
+    private var clean: String? = null
+    private var update: String? = null
     override fun onCreate(arguments: Bundle) { super.onCreate(arguments); pkg = arguments.getString("pkg").orEmpty(); panel = arguments.getString("panel")
-        drivers = arguments.getString("drivers").orEmpty().split(',').filter { it.isNotEmpty() }; safe = arguments.getString("safe") != null; touch = arguments.getString("touch"); access = arguments.getString("access"); start()
+        drivers = arguments.getString("drivers").orEmpty().split(',').filter { it.isNotEmpty() }; safe = arguments.getString("safe") != null; touch = arguments.getString("touch"); access = arguments.getString("access"); clean = arguments.getString("clean"); update = arguments.getString("update"); start()
     }
 
     @Suppress("DEPRECATION")
@@ -34,6 +37,19 @@ class BridgeCheck : Instrumentation() {
         val out = Bundle()
         if (touch == "check") pkg = targetContext.packageName
         panel?.let { PanelShots.show(this, it); return finish(Activity.RESULT_OK, out) }
+        clean?.let {
+            // Android matches patterns with its own engine, which the unit tests don't use.
+            val began = System.nanoTime()
+            val text = dev.porthub.diagnostics.ReportCleaner.clean(android.util.Base64.decode(it, 0).decodeToString().replace("{long}", "a.".repeat(128 * 1024)))
+            out.putString("clean", text.take(4_000)); out.putString("ms", ((System.nanoTime() - began) / 1_000_000).toString())
+            return finish(Activity.RESULT_OK, out)
+        }
+        update?.let { files ->
+            // What the updater says about each APK, by path.
+            waitForIdleSync()
+            files.split(',').forEach { out.putString(it, dev.porthub.PortHubApp.services.updater.problemWith(java.io.File(it)) ?: "accepted") }
+            return finish(Activity.RESULT_OK, out)
+        }
         val ctx = targetContext
         access?.let { pkgs ->
             pkgs.split(',').forEach { out.putString(it, dev.porthub.ports.FileAccess.granted(ctx, it).toString()) }

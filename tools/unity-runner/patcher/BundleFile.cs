@@ -210,7 +210,8 @@ sealed class BundleFile : IDisposable
     static byte[] Decompress(byte[] c, int usize, int kind)
     {
         if (kind == 0) return c;
-        if (kind != 2 && kind != 3) throw new Exception($"bundle compression {kind} not handled (LZMA?)");
+        if (kind == 1) return Lzma.Decode(c, usize);
+        if (kind != 2 && kind != 3) throw new Exception($"bundle compression {kind} not handled");
         var d = new byte[usize];
         if (LZ4Codec.Decode(c, 0, c.Length, d, 0, usize) != usize) throw new Exception("bundle block doesn't decompress");
         return d;

@@ -31,8 +31,9 @@ import java.util.List;
 /**
  * Tells PortHub how this game is doing (see PortBridge in the app for the protocol). It runs in a process of its own, so
  * asking never loads the game. It only answers the app named in porthub.properties ("host", "hostCert": the PortHub that
- * built this app) and never opens a file for the caller. All it keeps from them are the numbers in SETTINGS and, if this
- * game can use them, touch layouts and a graphics driver the player chose. Shared by the Unity and macOS runners' templates.
+ * built this app), and the only files it opens for them are the saves in the folder that PortHub named there ("syncSaves"),
+ * while the game is closed. All it keeps from them besides are the numbers in SETTINGS and, if this game can use them, touch
+ * layouts and a graphics driver the player chose. Shared by the Unity and macOS runners' templates.
  */
 public final class BridgeProvider extends ContentProvider {
     private static final int PROTOCOL = 1;
@@ -47,9 +48,11 @@ public final class BridgeProvider extends ContentProvider {
         Bundle out = new Bundle();
         if ("capabilities".equals(method)) {
             out.putInt("protocol", PROTOCOL);
-            List<String> methods = new ArrayList<>(java.util.Arrays.asList("status", "running", "configure", "safe"));
+            List<String> methods = new ArrayList<>(java.util.Arrays.asList("status", "running", "configure", "safe", "diagnostics"));
             if ("on".equals(property("drivers"))) methods.add("driver");
             if ("on".equals(property("touch"))) methods.add("touch");
+            if (canReachSaves(getContext())) methods.add("saves");
+            if (SteamAnswer.needed(getContext()) != 0) methods.add("steam");
             out.putStringArray("methods", methods.toArray(new String[0]));
             // The ones this game was patched for.
             String known = property("settings");
@@ -57,8 +60,7 @@ public final class BridgeProvider extends ContentProvider {
         } else if ("status".equals(method)) {
             Context c = getContext();
             out.putBoolean("running", running(c));
-            out.putBoolean("storage", c.checkPermission(Manifest.permission.WRITE_EXTERNAL_STORAGE,
-                android.os.Process.myPid(), android.os.Process.myUid()) == PackageManager.PERMISSION_GRANTED);
+            out.putBoolean("storage", storage(c));
             out.putBoolean("ran", Starts.file(c, Starts.RAN).exists());
             // When the last start that ended in a crash began. Not while it's open: it may still be starting.
             if (!running(c)) out.putLong("failedAt", Starts.file(c, Starts.STARTING).lastModified());
@@ -70,10 +72,15 @@ public final class BridgeProvider extends ContentProvider {
             out.putString("driverUsed", Starts.line(c, Starts.DRIVER_USED, 0));
             // El driver elegido no se pudo cargar y el proxy cayó al de Android: motivo, si lo hubo.
             out.putString("driverError", Starts.driverError(c, driver));
+        } else if ("diagnostics".equals(method)) {
+            Runs.answer(getContext(), out);
         } else if ("safe".equals(method)) {
             // The next start, if it comes soon, leaves out the settings and the driver.
             Starts.write(getContext(), Starts.SAFE, "1");
             out.putBoolean("safe", true);
+        } else if ("steam".equals(method)) {
+            SteamAnswer.keep(getContext(), extras == null ? 0 : extras.getInt("app"), extras != null && extras.getBoolean("owned"));
+            out.putBoolean("kept", true);
         } else if ("driver".equals(method) && "on".equals(property("drivers"))) {
             out.putString("driver", keepDriver(getContext(), extras));
         } else if ("touch".equals(method) && "on".equals(property("touch"))) {
@@ -89,6 +96,10 @@ public final class BridgeProvider extends ContentProvider {
                 Starts.write(getContext(), "porthub_" + SETTINGS[i], Integer.toString(v >= LOWEST[i] && v <= HIGHEST[i] ? v : 0));
                 out.putInt(SETTINGS[i], setting(getContext(), SETTINGS[i]));
             }
+        } else if ("saves".equals(method) || "exportSaves".equals(method) || "importSaves".equals(method)) {
+            try { saves(getContext(), method, extras, out); }
+            // The one kind that reaches PortHub with its message.
+            catch (java.io.IOException e) { throw new IllegalStateException(e.getMessage() == null ? "The saves can't be reached" : e.getMessage()); }
         } else throw new IllegalArgumentException("Unknown method");
         return out;
     }
@@ -117,15 +128,90 @@ public final class BridgeProvider extends ContentProvider {
 
     /** Android lists an app's own processes to it. The game's has the app's plain name; this one ends in ":bridge". */
     private static boolean running(Context c) {
-        List<ActivityManager.RunningAppProcessInfo> all =
-            ((ActivityManager) c.getSystemService(Context.ACTIVITY_SERVICE)).getRunningAppProcesses();
-        if (all != null) for (ActivityManager.RunningAppProcessInfo p : all) if (c.getPackageName().equals(p.processName)) return true;
+        ActivityManager am = (ActivityManager) c.getSystemService(Context.ACTIVITY_SERVICE);
+        List<ActivityManager.RunningAppProcessInfo> all = am.getRunningAppProcesses();
+        if (all != null) for (ActivityManager.RunningAppProcessInfo p : all) if (c.getPackageName().equals(p.processName)) return open(p.importance, activities(am));
         return false;
+    }
+
+    /** Some devices (Qualcomm's) start an empty process for apps that are used often. A game that's open has an activity, or its process isn't cached. */
+    static boolean open(int importance, int activities) {
+        return importance < ActivityManager.RunningAppProcessInfo.IMPORTANCE_CACHED || activities != 0;
+    }
+
+    /** How many activities the app has open; -1 when Android doesn't say. */
+    private static int activities(ActivityManager am) {
+        if (Build.VERSION.SDK_INT < 23) return -1;
+        try {
+            int n = 0;
+            for (ActivityManager.AppTask t : am.getAppTasks()) n += t.getTaskInfo().numActivities;
+            return n;
+        } catch (RuntimeException e) {
+            return -1;
+        }
     }
 
     /** A setting as last kept, or 0. */
     public static int setting(Context c, String name) {
         try { return Integer.parseInt(Starts.line(c, "porthub_" + name, 0)); } catch (NumberFormatException e) { return 0; }
+    }
+
+    private static boolean storage(Context c) {
+        return c.checkPermission(Manifest.permission.WRITE_EXTERNAL_STORAGE, android.os.Process.myPid(), android.os.Process.myUid())
+            == PackageManager.PERMISSION_GRANTED;
+    }
+
+    private static boolean canReachSaves(Context c) {
+        String root = property(c, "syncSaves");
+        // Its own storage needs no permission.
+        return root != null && !root.isEmpty() && (storage(c) || root.startsWith(c.getDataDir().getPath() + "/"));
+    }
+
+    /**
+     * "saves": every file's name, size and time, and which folder it is (the SHA-256 of its path). "exportSaves" writes "names" to
+     * "files". "importSaves" puts "files" in place as "names": see SaveStore.replace for the rest. All refuse while the game is open.
+     */
+    private static void saves(Context c, String method, Bundle extras, Bundle out) throws java.io.IOException {
+        ArrayList<ParcelFileDescriptor> files = extras == null ? null : extras.getParcelableArrayList("files");
+        try {
+            SaveStore store = Starts.saves(c);
+            if (store == null) throw new java.io.IOException("This game has no saves to sync");
+            closed(c);
+            if ("saves".equals(method)) {
+                java.util.Map<String, File> found = store.list();
+                if (found == null) return; // PortHub gets no names, and reads the folder itself if it can
+                String[] names = found.keySet().toArray(new String[0]);
+                long[] sizes = new long[names.length], times = new long[names.length];
+                for (int i = 0; i < names.length; i++) { File f = found.get(names[i]); sizes[i] = f.length(); times[i] = f.lastModified(); }
+                out.putStringArray("names", names);
+                out.putLongArray("sizes", sizes);
+                out.putLongArray("times", times);
+                try { out.putString("folder", hex(MessageDigest.getInstance("SHA-256").digest(property(c, "syncSaves").getBytes(StandardCharsets.UTF_8)))); }
+                catch (java.security.NoSuchAlgorithmException e) { throw new IllegalStateException(e); }
+                return;
+            }
+            String[] names = extras == null ? null : extras.getStringArray("names");
+            if (names == null || files == null || names.length != files.size() || names.length > SaveStore.MOST_FILES) throw new java.io.IOException("Not a set of saves");
+            if ("exportSaves".equals(method)) {
+                List<java.io.OutputStream> to = new ArrayList<>();
+                for (ParcelFileDescriptor f : files) to.add(new FileOutputStream(f.getFileDescriptor()));
+                store.read(names, to);
+            } else {
+                String[] hashes = extras.getStringArray("hashes"), was = extras.getStringArray("was");
+                long[] times = extras.getLongArray("times");
+                if (hashes == null || was == null || times == null) throw new java.io.IOException("Not a set of saves");
+                List<InputStream> from = new ArrayList<>();
+                for (ParcelFileDescriptor f : files) from.add(new java.io.FileInputStream(f.getFileDescriptor()));
+                store.replace(names, from, hashes, times, was, () -> closed(c));
+            }
+            out.putInt("count", names.length);
+        } finally {
+            if (files != null) for (ParcelFileDescriptor f : files) try { f.close(); } catch (java.io.IOException ignored) { }
+        }
+    }
+
+    private static void closed(Context c) throws java.io.IOException {
+        if (running(c)) throw new java.io.IOException("Quit the game first");
     }
 
     private static final int MOST_FILES = 32;

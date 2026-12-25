@@ -21,6 +21,7 @@ import androidx.compose.material.icons.outlined.FavoriteBorder
 import androidx.compose.material.icons.outlined.Groups
 import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.outlined.Monitor
+import androidx.compose.material.icons.outlined.Shop
 import androidx.compose.material.icons.outlined.SportsEsports
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -142,7 +143,7 @@ internal fun catalogOf(recipe: Recipe, ports: List<CatalogPort>): CatalogPort? {
 }
 
 /** Runs on one of PortHub's own runners, so PortHub made the port. */
-private fun ownPort(recipe: Recipe) = recipe.ownApp || recipe.hadesAudio != null
+private fun ownPort(recipe: Recipe) = recipe.ownApp || recipe.hadesAudio != null || dev.porthub.providers.Providers.of(recipe).ownApp
 
 /** Who made the port: the catalog's developers, else the owner of its repository. */
 internal fun developerOf(recipe: Recipe, entry: CatalogPort?): String? = when {
@@ -163,20 +164,25 @@ internal fun AboutPort(game: LibraryGame, recipe: Recipe, entry: CatalogPort?, i
     val version = info?.versionName?.let { "$it, installed" }
         ?: entry?.release?.version?.takeIf { credit?.porthubBuild != true }
         ?: s.device.rules.ports[recipe.id]?.release
-    SectionCard("About this port", Icons.Outlined.Info) {
+    SectionCard("Port and credits", Icons.Outlined.Info) {
         Facts(listOfNotNull(
-            developerOf(recipe, entry)?.let { Fact("Developer", it) },
+            // The people who made the game and those who made its port are rarely the same.
+            developerOf(recipe, entry)?.let { Fact("Port by", it) },
+            entry?.publisher?.takeIf { it.isNotBlank() }?.let { Fact("Game from", it) },
             if (credit?.porthubBuild == true) Fact("Build", "PortHub's own, from their code") else null,
             version?.let { Fact("Version", it) },
             entry?.state?.let { Fact("Status", it) },
             PortNames.licence(entry?.license)?.let { Fact("Licence", it) },
-            if (recipe.verified) null else Fact("Tested", if (game.store == Store.BACKUP) "Not yet" else "Not with the ${game.store.label} version"),
+            if (recipe.verified) Fact("Tested", "Not with your version of the game").takeIf { s.files.tested(game, recipe.id) == false } else Fact("Tested", if (game.store == Store.BACKUP) "Not yet" else "Not with the ${game.store.label} version"),
             info?.let { Fact("App", it.packageName) },
         ))
         if (recipe.noSource) FitText(
             "This port's code isn't public, so PortHub can't check what's in the app.",
             style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.tertiary,
         )
+        recipe.androidApp?.let { id ->
+            PageLink(Icons.Outlined.Shop, "Official Android version", "On Google Play") { ctx.openPage("https://play.google.com/store/apps/details?id=$id") }
+        }
         if (credit != null) Column {
             PageLink(Icons.Outlined.Code, if (recipe.noSource) "Port's page on GitHub" else "Source code on GitHub") { ctx.openPage(credit.sourceUrl) }
             // Patreon has two addresses for one page: /name and /c/name.

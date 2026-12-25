@@ -21,7 +21,7 @@ data class SavePlan(
     val ask: Boolean,
     /** Files the cloud has that differ from the device's or aren't on it. */
     val download: List<CloudFile>,
-    /** Files the device has that differ from the cloud's. */
+    /** Files the device has that differ from the cloud's, and new ones that can be sent. */
     val upload: List<LocalSave>,
     val same: Int,
     /** On the device and once synced, but gone from the cloud. Never deleted, and never sent back unasked. */
@@ -37,8 +37,9 @@ data class SavePlan(
     val nothingToDo get() = from == null && !ask
 
     companion object {
-        /** [cloud]: path in the save folder -> the cloud's file. [base]: path -> SHA-1 at the last finished sync. */
-        fun of(device: List<LocalSave>, cloud: Map<String, CloudFile>, base: Map<String, String>): SavePlan {
+        /** [cloud]: path in the save folder -> the cloud's file. [base]: path -> SHA-1 at the last finished sync. [fresh]:
+         * files only the device has that the cloud can take; they go along with an upload, and are no reason to ask. */
+        fun of(device: List<LocalSave>, cloud: Map<String, CloudFile>, base: Map<String, String>, fresh: List<LocalSave> = emptyList()): SavePlan {
             val here = device.associateBy { it.path.lowercase() }
             val there = cloud.entries.associate { it.key.lowercase() to it.value }
             val synced = base.mapKeys { it.key.lowercase() }
@@ -60,11 +61,12 @@ data class SavePlan(
             }
             // Only files the device doesn't have yet: nothing to choose between.
             val ask = deviceChanged && cloudChanged
+            if (!cloudChanged && fresh.isNotEmpty()) deviceChanged = true
             return SavePlan(
                 from = when { ask -> null; cloudChanged -> Side.CLOUD; deviceChanged -> Side.DEVICE; else -> null },
-                ask = ask, download = download, upload = upload, same = same, goneFromCloud = gone,
-                newestDevice = device.maxOfOrNull { it.modified } ?: 0, newestCloud = cloud.values.maxOfOrNull { it.timestamp * 1000 } ?: 0,
-                deviceFiles = device.size, deviceBytes = device.sumOf { it.size },
+                ask = ask, download = download, upload = upload + fresh, same = same, goneFromCloud = gone,
+                newestDevice = (device + fresh).maxOfOrNull { it.modified } ?: 0, newestCloud = cloud.values.maxOfOrNull { it.timestamp * 1000 } ?: 0,
+                deviceFiles = device.size + fresh.size, deviceBytes = (device + fresh).sumOf { it.size },
                 cloudFiles = cloud.size, cloudBytes = cloud.values.sumOf { it.size.toLong() }, neverSynced = base.isEmpty(),
             )
         }

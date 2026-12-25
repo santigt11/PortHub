@@ -89,7 +89,7 @@ class DataPlacerTest {
         val recipes = RecipeRepository.parse(File("src/main/assets/recipes.json").readText())
         for (r in recipes) for (rel in r.data.defaults.keys) {
             assertTrue("${r.id}: defaults need a fixed folder", r.data.mode == "shared" || r.data.mode == "stage")
-            assertTrue("${r.id}: $rel is copied too", r.data.include.none { DataPlacer.globToRegex(it).matches(rel) })
+            assertTrue("${r.id}: $rel is copied too", r.data.include.none { DataPlacer.globToRegex(it).matches(rel) } || r.data.exclude.any { DataPlacer.globToRegex(it).matches(rel) })
         }
         assertTrue(recipes.single { it.id == "idtech4a-doom3" }.data.defaults.isNotEmpty())
     }

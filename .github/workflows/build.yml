@@ -1,4 +1,5 @@
-# Builds PortHub from a clean checkout and runs its unit tests and lint. Runs only when started by hand:
+# Builds PortHub from a clean checkout and runs its unit tests and lint: for every pull request, and each push to
+# one. For a branch without one, start it by hand:
 #   gh workflow run build.yml --ref <branch>
 #
 # The app it builds isn't kept: it's signed with a key made up for that run, so it couldn't update anyone's PortHub, and
@@ -6,6 +7,8 @@
 name: Build and test
 
 on:
+  # Not pull_request_target: a pull request from a fork must get no secrets and no write access.
+  pull_request:
   workflow_dispatch:
 
 permissions:
@@ -33,13 +36,15 @@ jobs:
       - name: Check that the Gradle wrapper is Gradle's own
         run: echo "81a82aaea5abcc8ff68b3dfcb58b3c3c429378efd98e7433460610fecd7ae45f  gradle/wrapper/gradle-wrapper.jar" | sha256sum --check
 
+      - name: Template app, which some tests read
+        run: sh gradlew :unity-template:assembleRelease --console=plain
+
       - name: Unit tests and release build
         run: sh gradlew testDebugUnitTest assembleRelease -Pporthub.deviceOnly=true --continue --console=plain
 
-      # Has known findings (docs/v8-baseline.md), so it reports without failing the run.
+      # Fails on errors; warnings are only in the report.
       - name: Lint
         if: ${{ !cancelled() }}
-        continue-on-error: true
         run: sh gradlew lintDebug -Pporthub.deviceOnly=true --console=plain
 
       - name: Summary

@@ -1,7 +1,7 @@
 package dev.porthub.store
 
 import android.content.Context
-import android.util.Log
+import dev.porthub.diagnostics.Log
 import dev.porthub.ports.Catalog
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers

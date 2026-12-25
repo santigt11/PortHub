@@ -115,6 +115,6 @@ object LoveArchive {
 
     /** Logging that also works in plain JVM unit tests. */
     private object Log {
-        fun w(tag: String, msg: String) = runCatching { android.util.Log.w(tag, msg) }.getOrElse { System.err.println("$tag: $msg") }
+        fun w(tag: String, msg: String) = runCatching { dev.porthub.diagnostics.Log.w(tag, msg) }.getOrElse { System.err.println("$tag: $msg") }
     }
 }

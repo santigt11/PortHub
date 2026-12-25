@@ -1,6 +1,6 @@
 package dev.porthub.steam
 
-import android.util.Log
+import dev.porthub.diagnostics.Log
 
 /**
  * Caps the memory JavaSteam keeps for LZMA decompression. Its VZipUtil gives every thread that decompresses a chunk

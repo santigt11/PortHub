@@ -345,7 +345,7 @@ internal fun StepButton(label: String, enabled: Boolean, onClick: () -> Unit) {
     val icon = when (label) {
         "Download", "Install" -> Icons.Outlined.Download
         "Update / verify", "Reinstall / update", "Build again", "Import again" -> Icons.Outlined.Refresh
-        "Import", "Copy files" -> Icons.Outlined.Folder
+        "Import", "Copy files", "Choose files" -> Icons.Outlined.Folder
         "Build", "Set up" -> Icons.Outlined.Build
         else -> null
     }

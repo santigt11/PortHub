@@ -4,28 +4,30 @@ import android.content.Context
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.File
+import java.io.OutputStream
 import java.net.HttpURLConnection
 import java.net.URL
+import java.security.DigestOutputStream
 import java.security.MessageDigest
 import java.util.zip.Inflater
+import java.util.zip.InflaterInputStream
 
 /**
- * FMOD's arm64 Android libraries for games that use FMOD ([FmodSpec]). PortHub doesn't ship FMOD: the libraries are
- * read out of a public release that already ships them (fmod-gdextension's addons.zip for FMOD 2.02), by HTTP range
- * requests so only those two files are downloaded, checked against pinned SHA-256s and kept in PortHub's private
- * storage. The game's APK then carries them, and its GameActivity loads them before Unity starts (fmod=on).
+ * Android libraries PortHub doesn't ship ([LibsSpec]): FMOD for the games that use it, and Godot's engine. They're read out of a public
+ * zip that has them (fmod-gdextension's addons.zip for FMOD 2.02, Godot's own library on Maven Central), by HTTP range requests so only
+ * those files are downloaded, checked against pinned SHA-256s and kept in PortHub's private storage. The game's APK then carries them.
+ * [what]: the folder there and, in [label], what the player is told is being downloaded.
  */
-class FmodFiles(private val context: Context) {
-    private fun dir(spec: FmodSpec) = File(context.filesDir, "fmod/" + spec.files.values.joinToString("").take(16))
+class RemoteLibs(private val context: Context, private val what: String, private val label: String) {
+    private fun dir(spec: LibsSpec) = File(context.filesDir, "$what/" + spec.files.values.joinToString("").take(16))
 
-    /** The libraries, by file name (libfmod.so, libfmodstudio.so), fetched first if needed. */
-    suspend fun ensure(spec: FmodSpec, progress: (Float?, String) -> Unit): List<File> = withContext(Dispatchers.IO) {
+    /** The libraries, by file name (e.g. libfmod.so), fetched first if needed. */
+    suspend fun ensure(spec: LibsSpec, progress: (Float?, String) -> Unit): List<File> = withContext(Dispatchers.IO) {
         val d = dir(spec)
         val out = spec.files.keys.map { File(d, it.substringAfterLast('/')) }
         if (out.all { it.isFile }) return@withContext out
-        check(spec.url.startsWith("https://")) { "FMOD's link isn't secure: ${spec.url}" }
+        check(spec.url.startsWith("https://")) { "The download link isn't secure: ${spec.url}" }
         d.mkdirs()
-        val label = "Downloading the FMOD sound engine"
         progress(0f, label)
         val zip = RemoteZip(spec.url)
         val entries = zip.entries()
@@ -33,13 +35,13 @@ class FmodFiles(private val context: Context) {
         var done = 0L
         for ((entry, sha) in spec.files) {
             val e = entries[entry] ?: error("$entry missing from ${spec.url}")
-            val bytes = zip.read(e) { n -> progress((done + n).toFloat() / total, label) }
-            done += e.compressedSize
-            val got = MessageDigest.getInstance("SHA-256").digest(bytes).joinToString("") { "%02x".format(it) }
-            check(got == sha) { "$entry in ${spec.url} has changed (SHA-256 $got)" }
             val f = File(d, entry.substringAfterLast('/'))
             val tmp = File(d, f.name + ".tmp")
-            tmp.writeBytes(bytes)
+            val digest = MessageDigest.getInstance("SHA-256")
+            DigestOutputStream(tmp.outputStream(), digest).use { out -> zip.read(e, out) { n -> progress((done + n).toFloat() / total, label) } }
+            done += e.compressedSize
+            val got = digest.digest().joinToString("") { "%02x".format(it) }
+            check(got == sha) { tmp.delete(); "$entry in ${spec.url} has changed (SHA-256 $got)" }
             f.delete()
             check(tmp.renameTo(f)) { "Couldn't write $f" }
         }
@@ -109,29 +111,14 @@ class FmodFiles(private val context: Context) {
             return out
         }
 
-        fun read(e: Entry, onRead: (Long) -> Unit): ByteArray {
+        /** Unpacks [e] to [out] piece by piece: Godot's engine is 54 MB. */
+        fun read(e: Entry, out: OutputStream, onRead: (Long) -> Unit) {
             val header = range(e.localHeader, 30)
             require(le32(header, 0) == 0x04034b50) { "Bad zip entry ${e.name}" }
             val raw = range(e.localHeader + 30 + le16(header, 26) + le16(header, 28), e.compressedSize, onRead)
-            return when (e.method) {
-                0 -> raw
-                8 -> {
-                    val out = ByteArray(e.size.toInt())
-                    val inflater = Inflater(true)
-                    try {
-                        inflater.setInput(raw)
-                        var n = 0
-                        while (n < out.size && !inflater.finished()) {
-                            val r = inflater.inflate(out, n, out.size - n)
-                            if (r == 0 && (inflater.needsInput() || inflater.needsDictionary())) break
-                            n += r
-                        }
-                        require(n == out.size) { "Couldn't unpack ${e.name}" }
-                    } finally {
-                        inflater.end()
-                    }
-                    out
-                }
+            when (e.method) {
+                0 -> out.write(raw)
+                8 -> InflaterInputStream(raw.inputStream(), Inflater(true)).use { require(it.copyTo(out) == e.size) { "Couldn't unpack ${e.name}" } }
                 else -> error("${e.name}: unsupported zip method ${e.method}")
             }
         }

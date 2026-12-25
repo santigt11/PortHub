@@ -148,7 +148,7 @@ if (mode == "patch")
                     stubbed++;
                     continue;
                 }
-                if (m.IsPInvokeImpl && m.PInvokeInfo != null && libs.Contains(StripExt(m.PInvokeInfo.Module.Name)))
+                if (m.IsPInvokeImpl && m.PInvokeInfo != null && (libs.Contains(StripExt(m.PInvokeInfo.Module.Name)) || IsGalaxy(m.PInvokeInfo.Module.Name)))
                 {
                     StubMethod(m, mod);
                     stubbed++;
@@ -339,6 +339,18 @@ if (mode == "patch")
                     cmdFixed++;
                 }
         }
+        // GOG's copies may use its Galaxy library, which has no Android version. Starting it fails the way it says it can
+        // (GalaxyInstance.Error), which games expect: it also happens on a PC where Galaxy can't start.
+        var galaxy = mod.GetType("Galaxy.Api.GalaxyInstance");
+        var galaxyError = galaxy?.NestedTypes.FirstOrDefault(x => x.Name == "Error")?.Methods.FirstOrDefault(m => m.IsConstructor && !m.IsStatic && m.Parameters.Count == 1 && m.Parameters[0].ParameterType.FullName == "System.String");
+        if (galaxyError != null)
+            foreach (var m in galaxy!.Methods.Where(m => m.Name == "Init" && m.HasBody))
+            {
+                m.Body.Instructions.Clear(); m.Body.ExceptionHandlers.Clear(); m.Body.Variables.Clear();
+                var il = m.Body.GetILProcessor();
+                il.Emit(OpCodes.Ldstr, "GOG Galaxy isn't available on Android"); il.Emit(OpCodes.Newobj, galaxyError); il.Emit(OpCodes.Throw);
+                cmdFixed++;
+            }
         // Steamworks.NET's SteamManager (e.g. Bomb Rush Cyberfunk) quits the game when SteamAPI_Init fails, which a
         // stubbed steam_api always does. The game carries on without Steam instead.
         var steamMgr = mod.GetType("SteamManager");
@@ -527,6 +539,7 @@ if (mode == "patch")
             }
         }
         cmdFixed += Shims(mod);
+        cmdFixed += LockPlayMaker(mod);
         if ((libs.Contains("steam_api64") || libs.Contains("steam_api"))) cmdFixed += NullSafeFacepunch(mod);
         // InControl's Android controller layouts label the Xbox Start/View buttons "Menu"/"View"; games bind
         // Start/Back (what XInput reports on Windows). Relabel them so Start pauses and View opens Back actions.
@@ -540,6 +553,71 @@ if (mode == "patch")
                         ins[k].Operand is sbyte sv && (sv == 106 || sv == 109))
                     { ins[k].Operand = (sbyte)(sv == 106 ? 101 : 100); cmdFixed++; }
             }
+        // Slime Rancher starts at 800x600 and applies the resolution its profile names, which may come from a PC (Steam
+        // Cloud). The Android player stretches any other shape over the whole screen, so a size that is that default,
+        // larger than the screen or another shape becomes the screen's own; smaller ones chosen in the options stay.
+        var srRes = mod.GetType("OptionsDirector")?.Methods.FirstOrDefault(m => m.Name == "SetScreenResolution" && m.HasBody && m.Parameters.Count == 3);
+        var srScreen = srRes == null ? null : mod.GetTypeReferences().FirstOrDefault(r => r.FullName == "UnityEngine.Screen")?.Resolve();
+        if (srRes != null && srScreen != null)
+        {
+            var display = srScreen.Module.GetType("UnityEngine.Display");
+            var math = new TypeReference("System", "Math", mod, mod.TypeSystem.CoreLibrary).Resolve();
+            MethodReference Sized(string n) => mod.ImportReference(math.Methods.First(m => m.Name == n && m.Parameters[0].ParameterType.FullName == "System.Int32"));
+            var main = mod.ImportReference(display.Methods.First(m => m.Name == "get_main"));
+            var sw = mod.ImportReference(display.Methods.First(m => m.Name == "get_systemWidth"));
+            var sh = mod.ImportReference(display.Methods.First(m => m.Name == "get_systemHeight"));
+            var body = srRes.Body; var first = body.Instructions[0]; var il = body.GetILProcessor();
+            var w = new VariableDefinition(mod.TypeSystem.Int32); var h = new VariableDefinition(mod.TypeSystem.Int32);
+            body.InitLocals = true; body.Variables.Add(w); body.Variables.Add(h);
+            Instruction own = il.Create(OpCodes.Ldloc, w);
+            void Add(OpCode op, object? arg = null) => il.InsertBefore(first, arg switch
+            {
+                MethodReference r => il.Create(op, r), VariableDefinition v => il.Create(op, v), Instruction t => il.Create(op, t), ParameterDefinition p => il.Create(op, p), int n => il.Create(op, n), _ => il.Create(op),
+            });
+            foreach (var (v, pick) in new[] { (w, "Max"), (h, "Min") })
+            {
+                Add(OpCodes.Call, main); Add(OpCodes.Callvirt, sw); Add(OpCodes.Call, main); Add(OpCodes.Callvirt, sh);
+                Add(OpCodes.Call, Sized(pick)); Add(OpCodes.Stloc, v);
+            }
+            Add(OpCodes.Ldarg_1); Add(OpCodes.Ldc_I4, 800); Add(OpCodes.Ble, own);
+            Add(OpCodes.Ldarg_1); Add(OpCodes.Ldloc, w); Add(OpCodes.Bgt, own);
+            Add(OpCodes.Ldarg_1); Add(OpCodes.Ldloc, h); Add(OpCodes.Mul); Add(OpCodes.Ldarg_2); Add(OpCodes.Ldloc, w); Add(OpCodes.Mul); Add(OpCodes.Sub);
+            Add(OpCodes.Call, Sized("Abs"));
+            Add(OpCodes.Ldloc, w); Add(OpCodes.Ldloc, h); Add(OpCodes.Mul); Add(OpCodes.Ldc_I4, 50); Add(OpCodes.Div); Add(OpCodes.Ble, first);
+            il.InsertBefore(first, own); Add(OpCodes.Starg, srRes.Parameters[0]);
+            Add(OpCodes.Ldloc, h); Add(OpCodes.Starg, srRes.Parameters[1]);
+            cmdFixed++;
+            Console.WriteLine("  Slime Rancher: starts at the screen's own resolution");
+        }
+        // Sentry's Unity SDK in the game reports errors to its developers. Ours come from this unofficial port, so they
+        // would only mislead: the reporter never starts.
+        var sentry = mod.GetType("SentrySdk");
+        if (sentry != null)
+            foreach (var m in sentry.Methods.Where(m => m.Name is "Start" or "OnEnable" && m.HasBody && m.Parameters.Count == 0 && m.ReturnType.FullName == "System.Void"))
+            {
+                m.Body.Instructions.Clear(); m.Body.ExceptionHandlers.Clear(); m.Body.Variables.Clear();
+                m.Body.Instructions.Add(Instruction.Create(OpCodes.Ret));
+                cmdFixed++;
+            }
+        // A Windows build of InControl names its platform "Windows ...", which rules out every Android controller layout,
+        // and starts its XInput or native driver. Report Android, and leave the drivers off so it reads Unity's joysticks.
+        var icPlatform = mod.GetType("InControl.Utility")?.Methods.FirstOrDefault(m => m.Name == "GetWindowsVersion" && m.HasBody);
+        if (icPlatform != null)
+        {
+            void Return(MethodDefinition? m, params Instruction[] value)
+            {
+                if (m == null) return;
+                m.Body.Instructions.Clear(); m.Body.ExceptionHandlers.Clear(); m.Body.Variables.Clear();
+                foreach (var x in value) m.Body.Instructions.Add(x);
+                m.Body.Instructions.Add(Instruction.Create(OpCodes.Ret));
+                cmdFixed++;
+            }
+            MethodDefinition? Enable(string t) => mod.GetType(t)?.Methods.FirstOrDefault(m => m.Name == "Enable" && m.IsStatic && m.HasBody);
+            Return(icPlatform, Instruction.Create(OpCodes.Ldstr, "Android"));
+            if (Enable("InControl.NativeInputDeviceManager") is { } native && native.ReturnType.FullName == "System.Boolean") Return(native, Instruction.Create(OpCodes.Ldc_I4_0));
+            if (Enable("InControl.XInputDeviceManager") is { } xinput && xinput.ReturnType.FullName == "System.Void") Return(xinput);
+            Console.WriteLine("  InControl: Android controller layouts");
+        }
         // Diagnostic: log every Unity key/joystick-button press ("PORTHUB key JoystickButton10").
         var gmUpdate = gm?.Methods.FirstOrDefault(m => m.Name == "Update" && m.Parameters.Count == 0);
         if (gmUpdate != null && Environment.GetEnvironmentVariable("PATCH_KEYLOG") == "1")
@@ -655,6 +733,43 @@ static int ClearedTemporaries(ModuleDefinition mod)
         i.Operand = m;
     }
     return calls.Count;
+}
+
+/// <summary>
+/// PlayMaker loads its actions on Unity's loading thread and on the main thread, through dictionaries both change. The
+/// class libraries of newer Mono notice and throw, and what was loading stays half filled in (Enter the Gungeon's
+/// characters). One set of actions loads at a time now.
+/// </summary>
+static int LockPlayMaker(ModuleDefinition mod)
+{
+    var data = mod.GetType("HutongGames.PlayMaker.ActionData");
+    var load = data?.Methods.FirstOrDefault(m => m.Name == "LoadActions" && !m.IsStatic && m.Parameters.Count == 1 && m.HasBody);
+    var gate = data?.Fields.FirstOrDefault(f => f.Name == "ActionFieldsLookup" && f.IsStatic);
+    if (load == null || gate == null) return 0;
+    var monitor = new TypeReference("System.Threading", "Monitor", mod, mod.TypeSystem.CoreLibrary);
+    MethodReference On(string name) { var r = new MethodReference(name, mod.TypeSystem.Void, monitor); r.Parameters.Add(new ParameterDefinition(mod.TypeSystem.Object)); return r; }
+    // LoadActions(state) { Monitor.Enter(gate); try { return LoadActionsUnlocked(state); } finally { Monitor.Exit(gate); } }
+    var outer = new MethodDefinition(load.Name, load.Attributes, load.ReturnType);
+    outer.Parameters.Add(new ParameterDefinition(load.Parameters[0].Name, ParameterAttributes.None, load.Parameters[0].ParameterType));
+    load.Name = "LoadActionsUnlocked";
+    data!.Methods.Add(outer);
+    var body = outer.Body; body.InitLocals = true;
+    var result = new VariableDefinition(load.ReturnType); body.Variables.Add(result);
+    var il = body.GetILProcessor();
+    var first = il.Create(OpCodes.Ldarg_0); var leave = il.Create(OpCodes.Ldsfld, gate); var last = il.Create(OpCodes.Ldloc, result);
+    il.Emit(OpCodes.Ldsfld, gate); il.Emit(OpCodes.Call, On("Enter"));
+    il.Append(first); il.Emit(OpCodes.Ldarg_1); il.Emit(OpCodes.Call, load); il.Emit(OpCodes.Stloc, result); il.Emit(OpCodes.Leave, last);
+    il.Append(leave); il.Emit(OpCodes.Call, On("Exit")); il.Emit(OpCodes.Endfinally);
+    il.Append(last); il.Emit(OpCodes.Ret);
+    body.ExceptionHandlers.Add(new ExceptionHandler(ExceptionHandlerType.Finally) { TryStart = first, TryEnd = leave, HandlerStart = leave, HandlerEnd = last });
+    int n = 1;
+    foreach (var t in mod.GetTypes()) if (t != data) foreach (var m in t.Methods.Where(x => x.HasBody))
+        foreach (var i in m.Body.Instructions) if (i.Operand == load) { i.Operand = outer; n++; }
+    // Its type lookup is used on both threads too; it's static, so the runtime locks the class.
+    if (mod.GetType("HutongGames.PlayMaker.ReflectionUtils")?.Methods.FirstOrDefault(m => m.Name == "GetGlobalType" && m.IsStatic) is { } find)
+    { find.IsSynchronized = true; n++; }
+    Console.WriteLine($"  PlayMaker: loads one set of actions at a time ({n} changes)");
+    return n;
 }
 
 // Facepunch.Steamworks (the old Client API, e.g. Risk of Rain 2): with steam_api stubbed, Client.Instance is null and the
@@ -791,6 +906,24 @@ static int Shims(ModuleDefinition mod)
         b.ExceptionHandlers.Add(new ExceptionHandler(ExceptionHandlerType.Catch)
         { TryStart = tryStart, TryEnd = catchStart, HandlerStart = catchStart, HandlerEnd = end, CatchType = mod.ImportReference(rtle) });
         redirect["System.Reflection.Assembly::GetTypes"] = m;
+        // The same code then asks about each type. Newer Mono throws for one that can't be loaded, like the coroutine
+        // of a class with a MovieTexture field (Enter the Gungeon); older Mono answers.
+        if (FindCall("System.Type", "IsAssignableFrom") is { } assignable)
+        {
+            // static bool SafeIsAssignableFrom(Type a, Type b) { try { return a.IsAssignableFrom(b); } catch (TypeLoadException) { return false; } }
+            var s = new MethodDefinition("SafeIsAssignableFrom", MethodAttributes.Public | MethodAttributes.Static | MethodAttributes.HideBySig, mod.TypeSystem.Boolean);
+            s.Parameters.Add(new ParameterDefinition(assignable.DeclaringType)); s.Parameters.Add(new ParameterDefinition(assignable.DeclaringType));
+            host.Methods.Add(s);
+            s.Body.InitLocals = true; var ok = new VariableDefinition(mod.TypeSystem.Boolean); s.Body.Variables.Add(ok);
+            var sl = s.Body.GetILProcessor();
+            var last = sl.Create(OpCodes.Ldloc, ok); var first = sl.Create(OpCodes.Ldarg_0); var caught = sl.Create(OpCodes.Pop);
+            sl.Append(first); sl.Emit(OpCodes.Ldarg_1); sl.Emit(OpCodes.Callvirt, assignable); sl.Emit(OpCodes.Stloc, ok); sl.Emit(OpCodes.Leave, last);
+            sl.Append(caught); sl.Emit(OpCodes.Leave, last);
+            sl.Append(last); sl.Emit(OpCodes.Ret);
+            s.Body.ExceptionHandlers.Add(new ExceptionHandler(ExceptionHandlerType.Catch)
+            { TryStart = first, TryEnd = caught, HandlerStart = caught, HandlerEnd = last, CatchType = mod.ImportReference(Corlib("System", "TypeLoadException")) });
+            redirect["System.Type::IsAssignableFrom"] = s;
+        }
     }
     if (getRes != null)
     {
@@ -1473,7 +1606,7 @@ static int Shims(ModuleDefinition mod)
                 if (i.Operand is MethodReference r && setResShims.TryGetValue(r.FullName, out var to)) { i.Operand = to; n++; }
     foreach (var t in mod.GetTypes()) if (t != host) foreach (var mm in t.Methods.Where(x => x.HasBody))
         foreach (var i in mm.Body.Instructions)
-            if (i.Operand is MethodReference r && redirect.TryGetValue(r.DeclaringType.FullName + "::" + r.Name, out var to) && r.Parameters.Count == 0)
+            if (i.Operand is MethodReference r && redirect.TryGetValue(r.DeclaringType.FullName + "::" + r.Name, out var to) && to.Parameters.Count == r.Parameters.Count + (r.HasThis ? 1 : 0))
             { i.OpCode = OpCodes.Call; i.Operand = to; n++; }
             else if (vsyncShim != null && i.Operand is MethodReference v && v.DeclaringType.FullName == "UnityEngine.QualitySettings" && v.Name == "set_vSyncCount")
             { i.Operand = vsyncShim; n++; }
@@ -1505,6 +1638,10 @@ static void RouteMethod(MethodDefinition m, MethodReference target)
     il.Emit(OpCodes.Call, target);
     il.Emit(OpCodes.Ret);
 }
+
+// GOG's Galaxy library and its C# bindings, by any of their file names.
+static bool IsGalaxy(string module) => StripExt(module) is var n && (n.StartsWith("lib", StringComparison.OrdinalIgnoreCase) ? n[3..] : n).ToLowerInvariant()
+    is "galaxy" or "galaxy64" or "galaxypeer" or "galaxypeer64" or "galaxycsharpglue";
 
 static void StubMethod(MethodDefinition m, ModuleDefinition mod, int? intResult = null)
 {

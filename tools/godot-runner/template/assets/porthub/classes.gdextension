@@ -1,0 +1,8 @@
+[configuration]
+
+entry_symbol = "porthub_classes"
+compatibility_minimum = 4.2
+
+[libraries]
+
+android.arm64 = "res://libporthub_classes.so"

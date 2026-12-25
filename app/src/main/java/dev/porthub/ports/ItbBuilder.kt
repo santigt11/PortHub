@@ -20,7 +20,7 @@ class ItbBuilder(
     private val hostProperties: () -> String = { "" },
 ) {
     private val libDir get() = File(context.applicationInfo.nativeLibraryDir)
-    private val fmodFiles = FmodFiles(context)
+    private val fmodFiles = RemoteLibs(context, "fmod", "Downloading the FMOD sound engine")
 
     fun rootDir(recipe: Recipe) = File(placer.sharedRoot(), requireNotNull(recipe.data.target) { "${recipe.id} has no data.target" })
     fun savesDir(recipe: Recipe) = File(placer.sharedRoot(), requireNotNull(recipe.saves?.target) { "${recipe.id} has no saves.target" })
@@ -65,7 +65,7 @@ class ItbBuilder(
         val unsigned = File(work, "${recipe.id}-unsigned.apk")
         val signed = File(work, "${recipe.id}.apk")
         try {
-            val props = "game=${root.path}\nsaves=${saves.path}\nxdg=${xdg.path}\nlog=${log.path}\nexe=$exe\ntouch=on\n" + hostProperties()
+            val props = "game=${root.path}\nsaves=${saves.path}\nxdg=${xdg.path}\nlog=${log.path}\nexe=$exe\ntouch=on\n" + PortBridge.saveProperty(recipe, placer.savesDir(recipe)) + hostProperties()
             val libs = linkedMapOf(
                 "lib/arm64-v8a/libporthub_itb.so" to runner,
                 "lib/arm64-v8a/libgl4es.so" to gl4es,

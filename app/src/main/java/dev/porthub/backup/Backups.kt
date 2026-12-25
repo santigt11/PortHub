@@ -4,7 +4,7 @@ import android.content.Context
 import android.net.Uri
 import android.os.Environment
 import android.provider.DocumentsContract
-import android.util.Log
+import dev.porthub.diagnostics.Log
 import dev.porthub.ports.Catalog
 import dev.porthub.ports.PortInput
 import dev.porthub.ports.PortJson
@@ -117,10 +117,8 @@ class Backups(
     suspend fun addFile(uri: Uri): String = withContext(Dispatchers.IO) {
         val direct = documentToPath(uri)?.takeIf { File(it).isFile && File(it).canRead() }
         val path = direct ?: run {
-            val name = displayName(uri) ?: "game.bin"
-            val dest = File(context.filesDir, "imported/$name").apply { parentFile?.mkdirs() }
-            context.contentResolver.openInputStream(uri)!!.use { i -> dest.outputStream().use { o -> i.copyTo(o, 1 shl 20) } }
-            dest.path
+            val input = context.contentResolver.openInputStream(uri) ?: throw java.io.IOException("the app it comes from didn't open it")
+            ImportedFiles.add(File(context.filesDir, "imported"), displayName(uri), input).path
         }
         val set = _files.value.toMutableSet().apply { add(path) }
         prefs.edit().putStringSet(KEY_FILES, set).apply()
@@ -147,12 +145,12 @@ class Backups(
         val set = _files.value.toMutableSet().apply { remove(path) }
         prefs.edit().putStringSet(KEY_FILES, set).apply()
         _files.value = set.sorted()
-        if (path.startsWith(context.filesDir.path)) File(path).delete()
+        if (ImportedFiles.inside(path, context.filesDir.path)) File(path).delete()
         dropUnlisted()
     }
 
     private fun dropUnlisted() {
-        _items.value = _items.value.filter { i -> i.path in _files.value || _folders.value.any { i.path.startsWith(it) } }
+        _items.value = _items.value.filter { i -> i.path in _files.value || _folders.value.any { ImportedFiles.inside(i.path, it) } }
         _library.value = _items.value.map(::toGame)
         saveCache()
     }

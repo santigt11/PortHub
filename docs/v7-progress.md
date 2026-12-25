@@ -15,7 +15,7 @@ recorded separately.
 | 6 Manual Steam Cloud | Committed 2026-12-16; uploads on for Enter the Gungeon only |
 | 7 Settings, drivers, mods and touch | Built 2026-12-16; drivers and touch still need the maintainer's test |
 | 8 Recipe migration | In progress: 25 recipes changed, 8 set up on the Retroid (7 run, saves checked in 6), 75 not started |
-| 9 Supporter Preview | Not started |
+| 9 Supporter Preview | PortHub's side built 2026-12-24, switched off ([supporter-preview.md](supporter-preview.md)). Waits for a Ko-fi page and the legal review |
 
 ## Phase 0: baseline (2026-12-15)
 
@@ -358,7 +358,7 @@ Emulator note: v7api29 can start apps with a 16 MB heap, and PortHub then crashe
   the order of the calls; no code was copied.
 
 **Uploads are off by default** (`SaveSpec.upload`). A game gets them once a save sent from Android has loaded on a PC: so far only
-Enter the Gungeon.
+Enter the Gungeon. On 2026-12-22 the maintainer asked for Megabonk and Hades too, before such a round trip: see docs/v8-progress.md.
 
 **Verified**
 - 170 unit tests. The 16 for sync use a made-up cloud: first sync, never-synced copies, same size, wrong clocks, cloud changing
@@ -390,7 +390,7 @@ Enter the Gungeon.
   again right before saves are touched. A save written in the last 5 seconds also holds them back. Ports that can't say whether
   they're open (no bridge, or one from before 2026-12-16) unlock when the player taps "I've quit the game".
 - Saves the cloud has no file for yet (a new slot) aren't sent, and the panel doesn't mention them.
-- Hades isn't part of the two-way sync.
+- Hades wasn't part of the two-way sync until 2026-12-22 (docs/v8-progress.md).
 - Steam has no lock PortHub can take: a PC saving in the moment between the last check and the upload isn't noticed.
 
 ## Phase 7: settings, drivers, mods, touch (in progress)
@@ -480,7 +480,7 @@ Enter the Gungeon.
 **Left**
 - Device validation of touch controls and the soft keyboard in each port.
 
-## Phase 8: recipe migration (in progress)
+## Phase 8: recipe migration (paused 2026-12-22, resumes after V8.1, see `v8-progress.md`)
 
 The record for each recipe is [recipe-migration.md](recipe-migration.md).
 

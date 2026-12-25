@@ -170,7 +170,7 @@ static partial class Gles3
 
     public static JsonElement? StrippedLayout(UnityFile uf, string cls)
     {
-        var name = uf.UnityVersion.StartsWith("2020.") ? "layouts-2020.3.json" : uf.UnityVersion.StartsWith("2021.") ? "layouts-2021.3.json" : uf.UnityVersion.StartsWith("2022.") ? "layouts-2022.3.json" : uf.UnityVersion.StartsWith("2023.") ? "layouts-2023.2.json" : null;
+        var name = uf.UnityVersion.StartsWith("2019.4") ? "layouts-2019.4.json" : uf.UnityVersion.StartsWith("2020.") ? "layouts-2020.3.json" : uf.UnityVersion.StartsWith("2021.") ? "layouts-2021.3.json" : uf.UnityVersion.StartsWith("2022.") ? "layouts-2022.3.json" : uf.UnityVersion.StartsWith("2023.") ? "layouts-2023.2.json" : null;
         if (name == null) throw new Exception($"no type layouts for Unity {uf.UnityVersion}");
         if (!layoutDocs.TryGetValue(name, out var doc)) layoutDocs[name] = doc = JsonDocument.Parse(Prep.LayoutsText(name));
         return doc.RootElement.TryGetProperty(cls, out var e) ? e : null;
@@ -199,7 +199,7 @@ static partial class Gles3
             if (o.ClassId != 48) continue;
             var layout = o.Layout ?? StrippedLayout(uf, "Shader") ?? throw new Exception("no Shader layout");
             var jtag = $"{tag}_{oi}_{o.PathId & 0xffffffff:x}";
-            IShaderJob j = uf.UnityVersion.StartsWith("2020.") ? new ShaderJob2020(o, layout, work, jtag) : new ShaderJob(o, layout, work, jtag);
+            IShaderJob j = uf.UnityVersion.StartsWith("2019.") || uf.UnityVersion.StartsWith("2020.") ? new ShaderJob2020(o, layout, work, jtag) : new ShaderJob(o, layout, work, jtag);
             if (j.Plan(jobs)) sj.Add(j);
         }
         string mats = uninstanced > 0 ? $", {uninstanced} materials without GPU instancing" : "";

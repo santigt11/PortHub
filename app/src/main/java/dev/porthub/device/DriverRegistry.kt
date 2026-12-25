@@ -3,7 +3,7 @@ package dev.porthub.device
 import android.content.Context
 import android.net.Uri
 import android.os.Build
-import android.util.Log
+import dev.porthub.diagnostics.Log
 import dev.porthub.backup.ProcessRunner
 import dev.porthub.ports.PortJson
 import dev.porthub.ports.Recipe

@@ -80,6 +80,15 @@ class CompatibilityTest {
         assertEquals(Fit.UNKNOWN, check(retroid, r).fit)
     }
 
+    @Test fun anotherMakersGraphicsChipWarnsButNeverBlocks() {
+        val r = CompatibilityRules(needs = listOf(NeedRule("p", gpu = "Adreno", evidence = "e")))
+        assertEquals(Fit.MEETS, check(retroid.copy(gpu = "Adreno (TM) 650"), r).fit)
+        assertEquals(Fit.UNKNOWN, check(retroid.copy(gpu = null), r).fit)
+        val mali = check(retroid.copy(gpu = "Mali-G68"), r)
+        assertEquals(Fit.LIMITED, mali.fit)
+        assertEquals(listOf("Its author made it for Adreno graphics chips. This device has Mali-G68."), mali.advice)
+    }
+
     @Test fun aSavedProfileKeepsItsSchema() {
         val saved = PortJson.encodeToString(DeviceProfile.serializer(), retroid.copy(schema = DeviceProfile.SCHEMA))
         assertEquals(DeviceProfile.SCHEMA, PortJson.decodeFromString(DeviceProfile.serializer(), saved).schema)

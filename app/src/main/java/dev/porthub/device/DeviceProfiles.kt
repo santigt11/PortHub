@@ -4,7 +4,7 @@ import android.app.ActivityManager
 import android.content.Context
 import android.content.pm.PackageManager
 import android.os.Build
-import android.util.Log
+import dev.porthub.diagnostics.Log
 import dev.porthub.backup.ProcessRunner
 import dev.porthub.ports.PortJson
 import dev.porthub.ports.Recipe
@@ -117,6 +117,8 @@ class DeviceProfiles(private val context: Context, scope: CoroutineScope) {
 
     fun check(recipe: Recipe, release: String? = null) = CompatibilityResolver.check(recipe, profile.value, rules, release)
 
+    fun runtime(recipe: Recipe, wanted: String? = null) = RuntimeResolver.resolve(recipe, profile.value, rules, wanted)
+
     /** Why this device certainly can't run [recipe]; null when it can, or when that isn't certain. */
     fun blocked(recipe: Recipe): String? = check(recipe).blocks.takeIf { it.isNotEmpty() }?.joinToString(" ")
 
@@ -155,7 +157,7 @@ class DeviceProfiles(private val context: Context, scope: CoroutineScope) {
     fun report(): String = profile.value.let { p ->
         listOfNotNull(
             "${p.manufacturer} ${p.model}", "Android ${CompatibilityResolver.androidName(p.sdk)} (API ${p.sdk})", p.soc?.let { "Chip: $it" },
-            "CPU: ${p.abis.joinToString()}", "GPU: ${p.gpu ?: "not known"}", "Vulkan: ${p.vulkan ?: "not known"}",
+            "CPU: ${p.abis.joinToString()}", "32-bit apps: ${if (p.abis.any { "64" !in it }) "yes" else "no"}", "GPU: ${p.gpu ?: "not known"}", "Vulkan: ${p.vulkan ?: "not known"}",
             "OpenGL ES: ${p.gles ?: "not known"}", p.vulkanDriver?.let { "Graphics driver: $it" }, p.bc7?.let { "BC7 textures: ${if (it) "yes" else "no"}" }, p.ramMb?.let { "Memory: $it MB" },
             p.screen?.let { "Screen: $it" }, p.webView?.let { "WebView: $it" }, "Firmware: ${p.firmware}",
             "PortHub ${dev.porthub.BuildConfig.VERSION_NAME}",

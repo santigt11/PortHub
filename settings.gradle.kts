@@ -30,3 +30,6 @@ project(":keepdriving-template").projectDir = file("tools/keepdriving-runner/tem
 // Template APK for Into the Breach run by PortHub's Box64 + SDL2/gl4es/FMOD runner (see tools/itb-runner/template).
 include(":itb-template")
 project(":itb-template").projectDir = file("tools/itb-runner/template")
+// Template APK for Godot games (see tools/godot-runner/template).
+include(":godot-template")
+project(":godot-template").projectDir = file("tools/godot-runner/template")

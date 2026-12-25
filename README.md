@@ -1,8 +1,17 @@
+<img src="docs/brand/porthub-banner.svg" alt="PortHub" width="240">
+
 # PortHub
 
 PortHub is an Android app that finds ports for the games you own and sets them up for you. Sign in to Steam, GOG or
 Epic (or add your own console dumps), pick a game, tap **Set up**, play. Grab it from
 [Releases](https://github.com/PepePondo/PortHub/releases) (arm64).
+
+| | |
+| --- | --- |
+| ![The library: every port for the games you own, with its store, setup label and save status](docs/screenshots/library.webp) | ![A game's page, ready to play, with its compatibility, installers and storage](docs/screenshots/game.webp) |
+| ![Discover: new ports, one-click ports and collections](docs/screenshots/discover.webp) | ![Home, with the game you played last](docs/screenshots/home.webp) |
+
+> **PortHub collects reports, but only the ones you choose to send.** You see everything in a report first, and nothing goes out by itself. [What we collect](#reports-we-collect)
 
 ## Why
 
@@ -29,7 +38,7 @@ What we stick to:
 | --- | --- |
 | **Community ports** | Ports made by their own developers, installed from their own releases. Most come from the [OpenPortsGames](https://openportsgames.com) catalog; `assets/extra_ports.json` adds ones from GitHub that aren't listed there yet. |
 | **PortHub forks** | Community ports with small changes so they find the game and start straight into it ([full list](#what-we-built-or-changed-for-1-click)). They credit the original developer. |
-| **PortHub's own** | Apps PortHub builds on your device from your copy of the game. The Unity runner plays Enter the Gungeon, Stacklands, Bomb Rush Cyberfunk, Darkwood, Ori and Risk of Rain 2 on Unity's own Android player, no port needed. Embed builds put your game inside a community port's APK (CelesteAndroid). |
+| **PortHub's own** | Apps PortHub builds on your device from your copy of the game. The Unity runner plays Enter the Gungeon, Stacklands, Bomb Rush Cyberfunk, Darkwood, Ori, Risk of Rain 2 and Slime Rancher on Unity's own Android player, no port needed. Embed builds put your game inside a community port's APK (CelesteAndroid). |
 
 Each port has a **recipe** that says which files it needs, where they go and how it starts (see
 [Recipes](#recipes)). Community ports without one get a generic setup: install the APK and copy the game to
@@ -39,6 +48,9 @@ Each port has a **recipe** that says which files it needs, where they go and how
 
 1. **Download the game** from Steam (JavaSteam), GOG (Galaxy v2) or Epic, checksum-verified. If a full Steam
    download is already there, PortHub checks it against the last file list instead of asking Steam again.
+   A copy is judged by its files, not by its store: when a GOG or Epic copy has the same game code as the version a
+   port was tested with, it counts as tested. PortHub says so when the version is another one, and asks before it
+   goes on with files missing. It finds the game when a store puts it a folder deeper.
 2. **Install the port** from its release.
 3. **Put the files where the port looks**: its folder, a ZIP it imports, or a folder you pick.
 4. **Launch.**
@@ -103,7 +115,7 @@ Without these, PortHub can't set the port up at all.
 
 ### Saves
 
-PortHub can sync Steam Cloud saves with the port's save folder when the player asks, but only if the port keeps saves in shared storage
+PortHub can sync Steam and GOG cloud saves with the port's save folder when the player asks, but only if the port keeps saves in shared storage
 in the PC layout (say `Internal storage/PortHub/<Game>/Saves`). Saves in the app's private folder can't be reached.
 
 ### What PortHub can't do
@@ -171,6 +183,8 @@ into one tap.
 | Darkwood | Unity runner: the Linux build, with its 4 GB of textures and sound kept in shared storage and gamepad mode fixed. Needs a controller. |
 | Ori and the Blind Forest: DE | Unity runner: Unity 5.3, with our own controller support. |
 | Risk of Rain 2 | Unity runner: the Windows build with sound, tuned to fix garbage-collection stutter. |
+| Slime Rancher | Unity runner: the Windows build, with its Direct3D shaders converted to OpenGL ES and controllers recognized as on Android. |
+| MONOMOON, Buckshot Roulette, Vital Shell, Overlooting, Digseum, Nodebuster, Funi Raccoon Game, Outhold, Ballionaire, Arctic Eggs, Magic Archery, A Game About Feeding A Black Hole | Godot runner: the game's own pack on Godot's Android player, with touch as the mouse, stand-ins for desktop add-ons, and C# games on Microsoft's .NET for Android. |
 | Celeste | Embed build: your Steam files go inside CelesteAndroid's APK, which imports them on first launch. |
 
 ### PortHub forks
@@ -193,6 +207,7 @@ PortHub's folder by itself (asking once for All files access):
 | Slay the Spire 2 | [Sts2MobileLauncher](https://github.com/PepePondo/Sts2MobileLauncher) | Imports the files PortHub copied and starts straight into the game. Includes an optional mod, off at first, that keeps the Early Access notice inside its panel (`tools/sts2-disclaimer-fit`). |
 | Axiom Verge, Cobalt Core, Celeste (alternative) | [RotatingartLauncher](https://github.com/PepePondo/RotatingartLauncher) | Takes the game from PortHub's ZIP and starts it straight away, skipping the launcher's own screens. Runs FNA games on Mono with a stand-in Steam API and a controller touch layout. Cobalt Core gets FMOD fetched on first launch, plus our own stand-ins for the parts it needs. Celeste doesn't start on some devices. |
 | Fields of Mistria | [fields-of-mistria-android](https://github.com/PepePondo/fields-of-mistria-android) | Keeps saves where PortHub can reach them, so Steam saves can be downloaded. |
+| Undertale, DELTARUNE, VA-11 HALL-A, Boneraiser Minions, 12 is Better Than 6, Risk of Rain, DEADBOLT | [Butterscotch](https://github.com/PepePondo/Butterscotch) | A GameMaker runner. Adds functions these games need, touch controls per game, and a controller that can act as keyboard and mouse. |
 | Gravity Circuit | [love-android](https://github.com/PepePondo/love-android) | A LÖVE runner that opens the `.love` PortHub pulls out of the Windows `.exe`, with touch controls that hide when a controller is used. |
 
 How the forks work:
@@ -221,7 +236,7 @@ embed build.
   port expects (OpenXcom).
 - **Home apps:** runner-based games (Gravity Circuit, Axiom Verge, Cobalt Core) get their own app icon, since some
   handheld launchers ignore pinned shortcuts.
-- **Steam Cloud saves:** copied into the port's save folder when you press Sync now, where the port keeps saves in shared
+- **Steam and GOG cloud saves:** copied into the port's save folder when you press Sync now, where the port keeps saves in shared
   storage (see [Recipes](#recipes)). PortHub asks if both copies changed, and backs up what it replaces.
 - **Smarter downloads:** an existing Steam download is checked locally instead of fetched again.
 
@@ -242,11 +257,11 @@ the 345 whose README needs are recorded, by system and by what they want (regene
 - **Xbox / Xbox 360 discs**: ports marked `iso` get **Extract from ISO** (`backup/Xiso.kt`, plain XDVDFS, no
   decryption). Ports with `extractTo` read a fixed folder (Most Wanted, Carbon, Underground 2, Black, Def Jam, DW5,
   …), so **Set up** asks for your ISO, extracts it there, installs the port and opens it: 1-Click.
-- **Switch .nsp/.xci → exefs/romfs** (optional): import the `prod.keys` from your own Switch in Accounts, and ports
+- **Switch .nsp/.xci → exefs/romfs** (optional): import the `prod.keys` from your own Switch (Settings, System files and keys), and ports
   that only take extracted folders offer **Convert .nsp/.xci** (bundled hactool, `backup/SwitchConvert.kt`; built by
   `tools/build-hactool.sh`). Not supported: compressed NCAs, .nsz/.xcz.
 - **Identifying backups**: N64 ROMs by header id and SHA-1 (imported as big-endian `.z64`); Switch dumps by title id
-  (used in place, never copied); other ROMs by file name. Add whole backup folders in Accounts.
+  (used in place, never copied); other ROMs by file name. Add whole backup folders under Add games.
 
 PortHub never downloads console games, ROMs or keys. You bring dumps of games you own.
 
@@ -266,12 +281,15 @@ from a console release only; their page points to the Consoles tab.
 | `embed` | `assetsDir`, `exclude`: add the game to the port's APK under `assets/<assetsDir>` and sign it on the device. 1-Click. |
 | `unity` | Unity runner settings: the Unity Android player to download, the game's data folder, the APK's package name, patches. 1-Click. |
 | `data.include`, `data.requiredFiles` | Globs to copy; files whose absence warns (e.g. the wrong branch). |
+| `tested` | The game code the port was tested with: `{ "Game_Data/Managed/Assembly-CSharp.dll": ["sha1:..."] }`. Another store's copy with the same code keeps the Verified badge. |
+| `unity.il2cpp.needsSteam` | Only for games that can't run without Steam, or whose online features we keep. PortHub asks Steam whether the player's account has it, and the game gets that answer. Others run without asking. |
 | `data.rootMarker`, `data.zipAs` | Re-root at the folder holding a marker file; pack the files into one ZIP the port imports. |
 | `portSteps` | Steps left inside the port, with its own button names. Any steps make the recipe Semi-auto. |
 | `primary` | `true` leads the game page even if Semi-auto, `false` folds a 1-Click installer away. |
 | `experimental`, `unavailable` | A warning badge; or why it can't be set up (shown instead of the steps, with a link). |
 | `backup` | Console ports: `system`, `n64Ids`, `sha1`, `titleIds`, `fileName`. |
-| `saves.upload` | Sync may also send the device's saves to Steam. Off by default; only for games where a save sent from Android was loaded on a PC (Enter the Gungeon). |
+| `saves.upload` | Sync may also send the device's saves to Steam. Off by default. On for Enter the Gungeon, where a save sent from Android was loaded on a PC, and for Megabonk and Hades (Hades has no `saves`: it hands its files over itself), where the uploaded files reached a PC intact. |
+| `saves.gog`, `saves.gogUpload` | The same as `cloud` and `upload` for the GOG copy. GOG's folders are written the way Steam writes them (`GogCloudSaves.kt`), so `gog` is only needed when `cloud` has no root token. GOG uploads are off by default. On for Darkwood, whose files were sent and fetched back intact. |
 | `saves.cloud`, `saves.target` | Steam Cloud files under `cloud` (with its root token, e.g. `%GameInstall%Save/`) go to `Internal storage/<target>`, the port's save folder. Without it, cloud saves are mirrored to `Internal storage/PortHub/<game>/Steam Cloud/<token>/...`. |
 
 **Steam Cloud saves** (`saves/SaveSync.kt`, `SteamCloudSaves.kt`). Sync only runs when the player presses Sync now. A mapping is only possible when the port keeps saves
@@ -302,6 +320,7 @@ asset still exists. The `Recipe check` workflow is disabled and has no schedule.
 ## Build and release
 
 Needs the Android SDK (platform 36) and JDK 17+ (Android Studio's JBR works). Tests: `./gradlew testDebugUnitTest`.
+The `Build and test` workflow does both from a clean checkout. It runs on every pull request, or by hand for a branch without one (`gh workflow run build.yml --ref <branch>`), and keeps no app.
 
 ```
 ./gradlew assembleDebug                                  # debug build, arm64 + x86_64 (emulator)
@@ -309,9 +328,10 @@ Needs the Android SDK (platform 36) and JDK 17+ (Android Studio's JBR works). Te
 ```
 
 Releases are signed with the same key as earlier builds so they install over them; keep using that key.
+Before publishing, run `python3 tools/check_release.py <apk>`: it checks the key, version and contents.
 
 PortHub updates itself (`AppUpdater.kt`): on start it checks this repo's latest full release (at most every 6 hours,
-switchable in Accounts) and offers to install it. For each release, raise `versionCode` and `versionName` in
+switchable in Settings) and offers to install it. For each release, raise `versionCode` and `versionName` in
 `app/build.gradle.kts`, tag it `v<versionName>` and attach the APK with `arm64` in its name
 (`PortHub-<version>-arm64.apk`). Drafts and pre-releases aren't offered.
 Release builds also need `-Pporthub.hadesAssets=<folder>` (see `tools/hades-runner`), or Hades I is left out of the APK.
@@ -322,7 +342,28 @@ Release builds also need `-Pporthub.hadesAssets=<folder>` (see `tools/hades-runn
 | `ports/` | Catalog, recipes, offers, setup labels, credits, APK installer, file placement |
 | `backup/` | Console backups: identification, ISO extraction, Switch conversion |
 | `ui/` | Compose screens (library, game page, accounts) |
+| `providers/` | How each kind of port is set up (`PortProvider`): its steps, and the work between the download and opening the game |
 | `Actions.kt`, `StepOverlay.kt`, `CrashReports.kt`, `AppUpdater.kt` | Setup flow, floating step card, crash reports, PortHub updates |
+
+## Reports we collect
+
+PortHub has no analytics or tracking, and it never sends a report by itself. It does collect reports that players send us, so we can fix ports and tell others how a game runs.
+
+When you add your own copy of a game, PortHub compares it with the store's own list of files. For that it asks GOG for the game's public list, and Steam or Epic if you're signed in there and own the game. Your files and their checksums stay on your device.
+
+**Sending straight from PortHub is being tested and isn't in a released version yet.** Until then, you can share a report yourself or open a GitHub issue with it. This is how it works once it's in:
+
+<img src="docs/screenshots/send.webp" alt="The page before sending, which says what happens with the report and asks what it's about" width="640">
+
+- **You decide each time.** PortHub shows the exact contents, and nothing leaves your device until you press **Send**. With no connection, a report you sent waits and goes out later.
+- **What's in it:** the port and its version, PortHub's version, your device model, chips, graphics driver and Android version, the engine the game runs on, and a random number for that report. For a problem, also the error and
+  the first lines of a crash. For "how it runs", also your answers. And anything you write yourself.
+- **What isn't:** your store accounts, games list, saves, files, or logs. Account names, addresses and names of your own files are taken out of the text, but don't write anything private in it.
+- **Where it goes:** our report server, which runs at Cloudflare. Cloudflare sees your network address, as with every website. We keep only a scrambled form of it, for a day, to stop floods of reports.
+- **Who sees it:** problems become issues in a private GitHub repository that only maintainers can read. "How it runs" answers that we accept are shown to other players, without your note or the random number.
+- **How long:** 30 days, then only counts stay. Before that you can delete a report yourself: **Settings > About & diagnostics**, open it, **Delete it from the server**. It's then also taken out of the issue it became, but GitHub keeps the issue's earlier versions, which only maintainers can see.
+
+How the server works is in [docs/report-gateway.md](docs/report-gateway.md), and its code is in [tools/gateway](tools/gateway).
 
 ## Reporting bugs
 
@@ -357,14 +398,17 @@ that bug is fixed.
 - **Steps:** what you tapped from the start, and whether it happens every time.
 - **What changed:** if it used to work, which PortHub version, game update or Android update it broke after.
 - **Logs:**
-  - PortHub crashes: PortHub shows a crash report the next time it opens. You can also copy it later from
-    Accounts > Last crash report > Copy report. Paste it in a code block.
-  - Unity runner games write `Internal storage/PortHub/<game>/last-run.log` every time they run. Attach it.
+  - A game: open its page, the menu at the top right, then **Report a problem**. PortHub gathers the device, the port and the
+    last logs, shows you all of it, and lets you leave parts out. Then share, copy or save it, or open a GitHub issue with
+    it. PortHub sends nothing by itself.
+  - PortHub crashes: PortHub shows a crash report the next time it opens, with the same choices. It also stays in
+    Settings > About & diagnostics.
+  - Unity runner games write `Internal storage/PortHub/<game>/last-run.log` every time they run, and keep the one before as `previous-run.log`. Attach the one from the run that went wrong.
   - With a computer: reproduce the bug, then run `adb logcat -d > log.txt` and attach the file.
 - **Screenshots or a short video** for anything visual (black screens, broken graphics, wrong controls).
 
-Never post passwords, Steam Guard or 2FA codes, or sign-in tokens. PortHub's crash reports contain only the device
-model, Android version and the error. Check logs from other apps for account names before you attach them.
+Never post passwords, Steam Guard or 2FA codes, or sign-in tokens. PortHub takes account names, addresses and names
+of your own files out of its reports, but read a report before you post it. Check logs from other apps for account names before you attach them.
 
 ### Template
 

@@ -33,8 +33,9 @@ import com.unity3d.player.UnityPlayer;
 
 import dev.porthub.bridge.BridgeProvider;
 import dev.porthub.bridge.Starts;
+import dev.porthub.bridge.SteamAnswer;
 import dev.porthub.touch.TouchOverlay;
-import dev.porthub.touch.VirtualXboxPad;
+import dev.porthub.touch.VirtualPad;
 
 /**
  * PortHub's activity for a game run on Unity's Android player. It hosts Unity's UnityPlayer view and passes it the
@@ -62,15 +63,11 @@ public class GameActivity extends Activity {
     /** The activity the game's frame-rate setting asks; the game calls setPreferredFrameRate from its own thread. */
     private static GameActivity current;
     private float preferredFrameRate = -1f;
-    /** PortHub's on-screen gamepad, only when PortHub built this game's app with it. */
+    /** "touch=on": PortHub's touch controls. The game gets them as a controller; null without them. */
     private TouchOverlay touch;
-    private boolean touchSuspended, touchDown;
-    private long touchDownTime, padDownTime;
-    private float touchX, touchY;
-    private int padButtons;
-    private final float[] padAxes = new float[6];
-    private static final int VIRTUAL_PAD = 0x5048;
-    private static final int PAD_SOURCE = InputDevice.SOURCE_JOYSTICK | InputDevice.SOURCE_GAMEPAD;
+    private VirtualPad pad;
+    /** The controls' menu is open: the game gets no input. */
+    private boolean suspended;
 
     @Override protected void onCreate(Bundle state) {
         current = this;
@@ -80,8 +77,21 @@ public class GameActivity extends Activity {
             getWindow().getAttributes().layoutInDisplayCutoutMode =
                     android.view.WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES;
         }
-        if (granted()) startPlayer();
+        // Desktop games don't ask for this, and a cutscene may outlast Android's screen timeout. On the view, because
+        // Unity clears the window's own flag when it starts.
+        getWindow().getDecorView().setKeepScreenOn(true);
+        // A game that needs Steam closes right away without it, so this says what to do instead.
+        if (SteamAnswer.needed(this) != 0 && SteamAnswer.confirmed(this) == 0) say(SteamAnswer.why(this));
+        else if (granted()) startPlayer();
         else requestPermissions(STORAGE, REQUEST_STORAGE);
+    }
+
+    private void say(String what) {
+        TextView t = new TextView(this);
+        t.setPadding(48, 48, 48, 48);
+        t.setTextSize(18);
+        t.setText(what);
+        setContentView(t);
     }
 
     /**
@@ -174,17 +184,23 @@ public class GameActivity extends Activity {
             startActivity(new Intent(getIntent()).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TASK));
             android.os.Process.killProcess(android.os.Process.myPid());
         } else {
-            TextView t = new TextView(this);
-            t.setPadding(48, 48, 48, 48);
-            t.setTextSize(18);
-            t.setText(getString(R.string.storage_needed));
-            setContentView(t);
+            say(getString(R.string.storage_needed));
         }
     }
 
     private boolean granted() {
         for (String p : STORAGE) if (checkSelfPermission(p) != PackageManager.PERMISSION_GRANTED) return false;
         return true;
+    }
+
+    /** Writes a file the IL2CPP loader reads. When it can't be written, an older answer mustn't stay. */
+    private void tellLoader(String file, String text) {
+        java.io.File f = new java.io.File(getFilesDir(), file);
+        try (java.io.FileOutputStream out = new java.io.FileOutputStream(f)) {
+            out.write(text.getBytes(java.nio.charset.StandardCharsets.UTF_8));
+        } catch (java.io.IOException e) {
+            f.delete();
+        }
     }
 
     private void startPlayer() {
@@ -194,11 +210,14 @@ public class GameActivity extends Activity {
         // Unity's player reads its command-line options (e.g. -force-gles30) from the "unity" extra.
         String args = property("args");
         if (args != null && !args.isEmpty() && getIntent().getStringExtra("unity") == null) getIntent().putExtra("unity", args);
-        // "il2cppRoot=/path": the game folder for PortHub's IL2CPP loader, which reads it from files/il2cpp_root.
+        // "il2cppRoot=/path": the game folder for PortHub's IL2CPP loader, which reads it from files/il2cpp_root, and the app Steam
+        // confirmed (or 0) from files/il2cpp_steam. Never setenv for these games: it moves the environment to where the player's own
+        // changes to it race with Box64 reading it, and the game crashes at some starts.
         String il2cppRoot = property("il2cppRoot");
-        if (il2cppRoot != null) try (java.io.FileOutputStream out = new java.io.FileOutputStream(new java.io.File(getFilesDir(), "il2cpp_root"))) {
-            out.write(il2cppRoot.getBytes(java.nio.charset.StandardCharsets.UTF_8));
-        } catch (java.io.IOException ignored) { }
+        if (il2cppRoot != null) {
+            tellLoader("il2cpp_root", il2cppRoot);
+            tellLoader("il2cpp_steam", Integer.toString(SteamAnswer.confirmed(this)));
+        }
         // "env=NAME=value;NAME=value": set before the player loads Mono, which reads e.g. its GC settings at start.
         String env = property("env");
         if (env != null) for (String kv : env.split(";")) {
@@ -215,18 +234,13 @@ public class GameActivity extends Activity {
         String driverLib = property("driverLib");
         if ("on".equals(property("drivers")) && !safe && driverLib != null && !driverLib.isEmpty()) preloadVulkanFrom(getApplicationInfo().nativeLibraryDir, driverLib);
         else if ("on".equals(property("drivers")) && !safe && start.driverDir != null) preloadVulkan(start);
-        if (!safe) for (String name : BridgeProvider.SETTINGS) {
+        if (!safe && il2cppRoot == null) for (String name : BridgeProvider.SETTINGS) {
             int value = BridgeProvider.setting(this, name);
             if (value > 0) try { android.system.Os.setenv("PORTHUB_" + name.toUpperCase(java.util.Locale.ROOT), Integer.toString(value), true); } catch (Exception ignored) { }
         }
         seedPlayerPrefs(property("prefs"));
         if ("on".equals(property("fmod"))) loadFmod();
-        // The canonical virtual Xbox pad (dev.porthub.touch.VirtualXboxPad) for the managed pad shims and the
-        // Input System bridge; without the library they simply see no virtual pad.
-        if ("on".equals(property("touch"))) {
-            try { System.loadLibrary("porthub_virtpad"); } catch (Throwable t) { Log.w("PortHub", "virtpad unavailable", t); }
-            try { android.system.Os.setenv("PORTHUB_VIRTPAD", "1", true); } catch (Throwable ignored) { }
-        }
+        if ("on".equals(property("touch"))) startTouch();
         player23 = newPlayer2023();
         if (player23 != null) {
             modern = true;
@@ -241,15 +255,6 @@ public class GameActivity extends Activity {
         }
         setContentView(view);
         view.requestFocus();
-        if (touch == null && "on".equals(property("touch"))) {
-            touch = new TouchOverlay(this, BridgeProvider.property(this, "host"), new TouchOverlay.Backend() {
-                // Phase 1: TouchOverlay already published the canonical Xbox state; read it back from there.
-                @Override public void pad(int b, float[] a) { VirtualXboxPad.Snapshot s = VirtualXboxPad.snapshot(); onPad(s.buttons, s.axes); }
-                @Override public void touch(float x, float y, boolean down) { onTouch(x, y, down); }
-                @Override public void suspend(boolean on) { onSuspend(on); }
-                @Override public void exit() { Starts.ok(GameActivity.this); finishAndRemoveTask(); }
-            });
-        }
     }
 
     /** Carga el proxy libvulkan.so de la app con RTLD_GLOBAL antes de que exista UnityPlayer. */
@@ -285,6 +290,16 @@ public class GameActivity extends Activity {
         } catch (Throwable t) {
             Log.w("PortHub", "Vulkan proxy not preloaded for " + library, t);
         }
+    }
+
+    private void startTouch() {
+        touch = new TouchOverlay(this, BridgeProvider.property(this, "host"), new TouchOverlay.Backend() {
+            @Override public void pad(int buttons, float[] axes) { pad.pad(buttons, axes); }
+            @Override public void touch(float x, float y, boolean down) { if (!suspended || !down) pad.touch(x, y, down); }
+            @Override public void suspend(boolean on) { suspended = on; pad.use(touch.on()); }
+            @Override public void exit() { Starts.ok(GameActivity.this); finishAndRemoveTask(); }
+        });
+        pad = new VirtualPad(this, touch.on());
     }
 
     /** Unity 2023's player, built with a lifecycle listener that sends the app to the background when Unity unloads. */
@@ -425,18 +440,31 @@ public class GameActivity extends Activity {
      * Writes this run's log (the game's, the player's, and a crash report if it crashes) to last-run.log next to the
      * saves folder (Internal storage/PortHub/<game>/last-run.log), so a crash can be looked into without a computer.
      * An app's logcat only shows the app's own lines (with what is still in the buffer from the run before, so a
-     * crash shows up on the next start too); the file is replaced on each start.
+     * crash shows up on the next start too). The log of the run before is kept as previous-run.log, so opening the game
+     * again after a crash doesn't lose it. Neither grows past MOST_LOG: when it's reached, only the end is kept.
      */
+    private static final int MOST_LOG = 4 << 20, KEPT_LOG = 1 << 20;
     private void keepLog(String saves) {
         if (saves == null || saves.isEmpty()) return;
         final File log = new File(new File(saves).getParentFile(), "last-run.log");
+        log.renameTo(new File(log.getParentFile(), "previous-run.log"));
         Thread t = new Thread(() -> {
             try {
                 Process p = new ProcessBuilder("logcat", "-v", "time", "-b", "main", "-b", "system", "-b", "crash")
                     .redirectErrorStream(true).start();
-                try (InputStream in = p.getInputStream(); OutputStream out = new FileOutputStream(log)) {
+                try (InputStream in = p.getInputStream(); java.io.RandomAccessFile out = new java.io.RandomAccessFile(log, "rw")) {
+                    out.setLength(0);
                     byte[] buf = new byte[8192];
-                    for (int n; (n = in.read(buf)) > 0; ) { out.write(buf, 0, n); out.flush(); }
+                    for (int n; (n = in.read(buf)) > 0; ) {
+                        out.write(buf, 0, n);
+                        if (out.length() < MOST_LOG) continue;
+                        byte[] end = new byte[KEPT_LOG];
+                        out.seek(out.length() - end.length);
+                        out.readFully(end);
+                        out.seek(0);
+                        out.write(end);
+                        out.setLength(end.length);
+                    }
                 }
             } catch (Exception ignored) { }
         }, "porthub-log");
@@ -459,7 +487,7 @@ public class GameActivity extends Activity {
 
     @Override protected void onDestroy() {
         if (current == this) current = null;
-        if (touch != null) touch.destroy();
+        if (touch != null) { touch.destroy(); pad.destroy(); }
         if (player23 != null) call23("destroy", new Class<?>[0]);
         else if (player != null) { if (modern) player.destroy(); else player.quit(); }
         super.onDestroy();
@@ -481,7 +509,7 @@ public class GameActivity extends Activity {
     }
     @Override protected void onResume() {
         super.onResume(); resumed = true;
-        if (touch != null) touch.resume();
+        if (touch != null) { touch.resume(); pad.use(touch.on()); }
         if (preferredFrameRate >= 0f) {
             final float hz = preferredFrameRate;
             getWindow().getDecorView().postDelayed(() -> applyPreferredFrameRate(hz), 500);
@@ -530,6 +558,8 @@ public class GameActivity extends Activity {
     private Boolean noPadFallback;
 
     @Override public boolean dispatchKeyEvent(KeyEvent e) {
+        // Letting go still counts, so nothing stays pressed; the volume keys are Android's.
+        if (suspended && e.getAction() != KeyEvent.ACTION_UP && e.getKeyCode() != KeyEvent.KEYCODE_VOLUME_UP && e.getKeyCode() != KeyEvent.KEYCODE_VOLUME_DOWN) return true;
         if ((e.getFlags() & KeyEvent.FLAG_FALLBACK) != 0 && (e.getSource() & InputDevice.SOURCE_GAMEPAD) == InputDevice.SOURCE_GAMEPAD) {
             if (noPadFallback == null) noPadFallback = "off".equals(property("padFallback"));
             if (noPadFallback) return true;
@@ -548,6 +578,7 @@ public class GameActivity extends Activity {
     private Boolean hatDpad;
     private int hatX, hatY;
     @Override public boolean dispatchGenericMotionEvent(MotionEvent e) {
+        if (suspended) return true;
         if (hatDpad == null) hatDpad = "on".equals(property("hatDpad"));
         if (hatDpad && (e.getSource() & InputDevice.SOURCE_JOYSTICK) == InputDevice.SOURCE_JOYSTICK && e.getAction() == MotionEvent.ACTION_MOVE) {
             int x = Math.round(e.getAxisValue(MotionEvent.AXIS_HAT_X)), y = Math.round(e.getAxisValue(MotionEvent.AXIS_HAT_Y));
@@ -562,107 +593,4 @@ public class GameActivity extends Activity {
         if (now != 0) dispatchKeyEvent(new KeyEvent(t, t, KeyEvent.ACTION_DOWN, now < 0 ? neg : pos, 0, 0, e.getDeviceId(), 0, 0, InputDevice.SOURCE_GAMEPAD));
     }
     @Override public boolean onGenericMotionEvent(MotionEvent e) { return player23 != null ? view.onGenericMotionEvent(e) : modern ? player != null && player.onGenericMotionEvent(e) : inject(e); }
-
-    // ---------------------------------------------------------------- PortHub's touch gamepad
-
-    /** Bit in PortHub's touch layout -> Android controller key code. */
-    private static final int[] PAD_KEYS = {
-        KeyEvent.KEYCODE_BUTTON_A, KeyEvent.KEYCODE_BUTTON_B, KeyEvent.KEYCODE_BUTTON_X, KeyEvent.KEYCODE_BUTTON_Y,
-        KeyEvent.KEYCODE_BUTTON_SELECT, KeyEvent.KEYCODE_BUTTON_MODE, KeyEvent.KEYCODE_BUTTON_START,
-        KeyEvent.KEYCODE_BUTTON_THUMBL, KeyEvent.KEYCODE_BUTTON_THUMBR, KeyEvent.KEYCODE_BUTTON_L1, KeyEvent.KEYCODE_BUTTON_R1,
-        KeyEvent.KEYCODE_DPAD_UP, KeyEvent.KEYCODE_DPAD_DOWN, KeyEvent.KEYCODE_DPAD_LEFT, KeyEvent.KEYCODE_DPAD_RIGHT,
-    };
-
-    private void onPad(int b, float[] a) {
-        if (touchSuspended) return;
-        sendPad(b, a);
-    }
-
-    private void sendPad(int b, float[] a) {
-        b &= 0x7fff;
-        int now = (int) SystemClock.uptimeMillis();
-        if (padDownTime == 0) padDownTime = now;
-        int changed = b ^ padButtons;
-        for (int i = 0; i < PAD_KEYS.length; i++) if ((changed & (1 << i)) != 0) {
-            injectPadKey(PAD_KEYS[i], (b & (1 << i)) != 0, now);
-        }
-        padButtons = b;
-        for (int i = 0; i < 6; i++) padAxes[i] = Float.isFinite(a[i]) ? Math.max(i < 4 ? -1f : 0f, Math.min(1f, a[i])) : 0f;
-        MotionEvent.PointerProperties[] props = { new MotionEvent.PointerProperties() };
-        props[0].id = 0;
-        props[0].toolType = MotionEvent.TOOL_TYPE_UNKNOWN;
-        MotionEvent.PointerCoords[] coords = { new MotionEvent.PointerCoords() };
-        coords[0].clear();
-        coords[0].setAxisValue(MotionEvent.AXIS_X, padAxes[0]);
-        coords[0].setAxisValue(MotionEvent.AXIS_Y, padAxes[1]);
-        coords[0].setAxisValue(MotionEvent.AXIS_Z, padAxes[2]);
-        coords[0].setAxisValue(MotionEvent.AXIS_RZ, padAxes[3]);
-        float hatX = (b & (1 << 14)) != 0 ? 1f : (b & (1 << 13)) != 0 ? -1f : 0f;
-        float hatY = (b & (1 << 12)) != 0 ? 1f : (b & (1 << 11)) != 0 ? -1f : 0f;
-        coords[0].setAxisValue(MotionEvent.AXIS_HAT_X, hatX);
-        coords[0].setAxisValue(MotionEvent.AXIS_HAT_Y, hatY);
-        coords[0].setAxisValue(MotionEvent.AXIS_LTRIGGER, padAxes[4]);
-        coords[0].setAxisValue(MotionEvent.AXIS_RTRIGGER, padAxes[5]);
-        coords[0].setAxisValue(MotionEvent.AXIS_GAS, padAxes[5]);
-        coords[0].setAxisValue(MotionEvent.AXIS_BRAKE, padAxes[4]);
-        MotionEvent e = MotionEvent.obtain(padDownTime, now, MotionEvent.ACTION_MOVE, 1, props, coords,
-            0, 0, 1f, 1f, VIRTUAL_PAD, 0, PAD_SOURCE, 0);
-        injectGenericMotion(e);
-        e.recycle();
-        if (b == 0 && padAxes[0] == 0 && padAxes[1] == 0 && padAxes[2] == 0 && padAxes[3] == 0 && padAxes[4] == 0 && padAxes[5] == 0) padDownTime = 0;
-    }
-
-    private void injectPadKey(int code, boolean down, long now) {
-        if (player == null && player23 == null) return;
-        KeyEvent e = new KeyEvent(now, now, down ? KeyEvent.ACTION_DOWN : KeyEvent.ACTION_UP, code, 0, 0,
-            VIRTUAL_PAD, 0, 0, InputDevice.SOURCE_GAMEPAD);
-        if (player23 != null) { if (down) view.onKeyDown(code, e); else view.onKeyUp(code, e); }
-        else if (modern) { if (down) player.onKeyDown(code, e); else player.onKeyUp(code, e); }
-        else inject(e);
-    }
-
-    private void injectGenericMotion(MotionEvent e) {
-        if (player23 != null) view.onGenericMotionEvent(e);
-        else if (modern) { if (player != null) player.onGenericMotionEvent(e); }
-        else inject(e);
-    }
-
-    private void onTouch(float x, float y, boolean down) {
-        if (touchSuspended || (player == null && player23 == null)) return;
-        long now = SystemClock.uptimeMillis();
-        if (down) {
-            if (!touchDown) {
-                touchDown = true;
-                touchDownTime = now;
-                touchX = x; touchY = y;
-                sendTouch(MotionEvent.ACTION_DOWN, x, y, now);
-            } else {
-                touchX = x; touchY = y;
-                sendTouch(MotionEvent.ACTION_MOVE, x, y, now);
-            }
-        } else if (touchDown) {
-            touchDown = false;
-            sendTouch(MotionEvent.ACTION_UP, touchX, touchY, now);
-        }
-    }
-
-    private void sendTouch(int action, float x, float y, long now) {
-        MotionEvent e = MotionEvent.obtain(touchDownTime, now, action, x, y, 0);
-        e.setSource(InputDevice.SOURCE_TOUCHSCREEN);
-        if (player23 != null) view.onTouchEvent(e);
-        else if (modern) { if (player != null) player.onTouchEvent(e); }
-        else inject(e);
-        e.recycle();
-    }
-
-    private void onSuspend(boolean on) {
-        if (on == touchSuspended) return;
-        touchSuspended = on;
-        if (on) {
-            sendPad(0, new float[6]);
-            if (touchDown) { touchDown = false; sendTouch(MotionEvent.ACTION_UP, touchX, touchY, SystemClock.uptimeMillis()); }
-            padButtons = 0;
-            java.util.Arrays.fill(padAxes, 0f);
-        }
-    }
 }

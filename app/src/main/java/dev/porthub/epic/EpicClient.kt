@@ -3,7 +3,7 @@ package dev.porthub.epic
 import android.content.Context
 import android.net.Uri
 import android.util.Base64
-import android.util.Log
+import dev.porthub.diagnostics.Log
 import dev.porthub.security.KeystoreCipher
 import dev.porthub.security.SecretCodec
 import dev.porthub.security.clearWebSignIns
@@ -68,6 +68,8 @@ class EpicClient(context: Context, private val http: OkHttpClient, private val s
     private val tokenLock = Mutex()
 
     override val platforms = Store.EPIC.platforms!!
+    /** The store's own id for the player, for keeping it out of reports. */
+    val userId: String? get() = prefs.getString(KEY_USER, null)
     override val account: String? get() = prefs.getString(KEY_USER, null)?.let { accountKey(Store.EPIC, it) }
 
     private val _signedIn = MutableStateFlow(prefs.getString(KEY_REFRESH, null) != null)
@@ -231,38 +233,13 @@ class EpicClient(context: Context, private val http: OkHttpClient, private val s
     // ----------------------------------------------------------------- download
 
     override suspend fun download(
-        game: LibraryGame, request: BuildRequest, dir: File, onProgress: (Float, String) -> Unit,
+        game: LibraryGame, request: BuildRequest, dir: File, onSize: (Long, Long) -> Unit, onProgress: (Float, String) -> Unit,
     ): StoreBuild =
         withContext(Dispatchers.IO) {
             check(request.platform in platforms) { "PortHub only downloads Windows files from Epic" }
             dir.mkdirs()
             onProgress(0f, "Fetching the manifest…")
-            val ns = game.meta["namespace"] ?: error("Missing Epic namespace; refresh the library")
-            val cat = game.meta["catalogItemId"] ?: error("Missing Epic catalog id; refresh the library")
-            val info = getJson(
-                "$LAUNCHER/launcher/api/public/assets/v2/platform/Windows/namespace/$ns/catalogItem/$cat/app/${game.id}/label/Live"
-            ).jsonObject["elements"]!!.jsonArray[0].jsonObject
-            val expectedSha = info.str("hash")
-            val manifests = info["manifests"]!!.jsonArray.map { it.jsonObject }
-            check(manifests.isNotEmpty()) { "Epic returned no manifest for ${game.name}" }
-
-            var manifestBytes: ByteArray? = null
-            var altered = false
-            for (m in manifests) {
-                val params = m["queryParams"]?.jsonArray?.joinToString("&") {
-                    val p = it.jsonObject; "${p.str("name")}=${p.str("value")}"
-                }
-                val url = m.str("uri")!! + (params?.takeIf { it.isNotEmpty() }?.let { "?$it" } ?: "")
-                val bytes = runCatching { getBytes(url, auth = false) }.getOrNull() ?: continue
-                // The list says what every file should be, so one that isn't the one Epic named can't be trusted.
-                if (expectedSha != null && sha1Hex(bytes) != expectedSha.lowercase()) { altered = true; continue }
-                manifestBytes = bytes
-                break
-            }
-            val raw = manifestBytes ?: error(
-                if (altered) "Epic's file list for ${game.name} failed its checksum. Try again in a few minutes."
-                else "Couldn't download the Epic manifest",
-            )
+            val (info, manifests, raw) = manifest(game)
             val manifest = EpicManifest.parse(raw)
             val baseUrls = manifests.map { it.str("uri")!!.substringBeforeLast('/') }.distinct()
 
@@ -271,6 +248,7 @@ class EpicClient(context: Context, private val http: OkHttpClient, private val s
                 { it.name }, { it.sha1.hex() },
             )
             val total = files.sumOf { it.size }.coerceAtLeast(1)
+            onSize(total, files.sumOf { f -> if (File(dir, f.name).length() == f.size) 0L else f.size })
             val done = AtomicLong(0)
             val meter = SpeedMeter()
             fun report(force: Boolean = false) {
@@ -299,6 +277,47 @@ class EpicClient(context: Context, private val http: OkHttpClient, private val s
                 files = files.map { FileEntry(it.name, it.size, "sha1:" + it.sha1.hex()) },
             )
         }
+
+    /** Epic's answer about [game]'s current build, where its lists are, and the list itself. */
+    private suspend fun manifest(game: LibraryGame): Triple<JsonObject, List<JsonObject>, ByteArray> {
+        val ns = game.meta["namespace"] ?: error("Missing Epic namespace; refresh the library")
+        val cat = game.meta["catalogItemId"] ?: error("Missing Epic catalog id; refresh the library")
+        val info = getJson(
+            "$LAUNCHER/launcher/api/public/assets/v2/platform/Windows/namespace/$ns/catalogItem/$cat/app/${game.id}/label/Live"
+        ).jsonObject["elements"]!!.jsonArray[0].jsonObject
+        val expectedSha = info.str("hash")
+        val manifests = info["manifests"]!!.jsonArray.map { it.jsonObject }
+        check(manifests.isNotEmpty()) { "Epic returned no manifest for ${game.name}" }
+
+        var manifestBytes: ByteArray? = null
+        var altered = false
+        for (m in manifests) {
+            val params = m["queryParams"]?.jsonArray?.joinToString("&") {
+                val p = it.jsonObject; "${p.str("name")}=${p.str("value")}"
+            }
+            val url = m.str("uri")!! + (params?.takeIf { it.isNotEmpty() }?.let { "?$it" } ?: "")
+            val bytes = runCatching { getBytes(url, auth = false) }.getOrNull() ?: continue
+            // The list says what every file should be, so one that isn't the one Epic named can't be trusted.
+            if (expectedSha != null && sha1Hex(bytes) != expectedSha.lowercase()) { altered = true; continue }
+            manifestBytes = bytes
+            break
+        }
+        val raw = manifestBytes ?: error(
+            if (altered) "Epic's file list for ${game.name} failed its checksum. Try again in a few minutes."
+            else "Couldn't download the Epic manifest",
+        )
+        return Triple(info, manifests, raw)
+    }
+
+    /** The files of [game]'s current version as Epic ships them, for somebody who owns it. */
+    suspend fun originals(game: LibraryGame): dev.porthub.builds.OriginalList = withContext(Dispatchers.IO) {
+        val (info, _, raw) = manifest(game)
+        val files = EpicManifest.parse(raw).files.filter { it.symlink == null }
+        dev.porthub.builds.OriginalList(
+            Store.EPIC, info.str("buildVersion"),
+            dev.porthub.vault.OriginalLists.byPath(files, { it.name }, { dev.porthub.builds.Original(it.size, it.sha1.hex()) }),
+        )
+    }
 
     private suspend fun writeFile(dir: File, f: EpicFile, manifest: EpicManifest, cache: ChunkCache) {
         val out = File(dir, f.name)

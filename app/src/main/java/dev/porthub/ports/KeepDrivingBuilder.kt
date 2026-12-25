@@ -62,7 +62,7 @@ class KeepDrivingBuilder(
         val unsigned = File(work, "${recipe.id}-unsigned.apk")
         val signed = File(work, "${recipe.id}.apk")
         try {
-            val props = "game=${root.path}\nsaves=${saves.path}\ndrivers=on\ntouch=on\n" + hostProperties()
+            val props = "game=${root.path}\nsaves=${saves.path}\ndrivers=on\ntouch=on\n" + PortBridge.saveProperty(recipe, placer.savesDir(recipe)) + hostProperties()
             val libs = linkedMapOf(
                 "libkdprobe.so" to runner,
                 "libkdvkloader.so" to loader,

@@ -12,9 +12,3 @@ internal fun logTail(file: File, max: Int = 256 * 1024): String = RandomAccessFi
     val text = String(bytes, Charsets.UTF_8)
     if (size > max) text.substringAfter('\n') else text
 }
-
-private val steamId = Regex("""(?<!\d)7656119\d{10}(?!\d)""")
-private val email = Regex("""[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,}""")
-
-/** [text] without Steam ids and email addresses, which games like to write to their logs. */
-internal fun withoutAccounts(text: String): String = text.replace(steamId, "[Steam id]").replace(email, "[email]")

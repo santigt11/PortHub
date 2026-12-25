@@ -12,9 +12,7 @@ import kotlinx.serialization.Serializable
 data class SettingsSpec(val version: Int = 1, val options: List<OptionSpec> = emptyList()) {
     /** The options this PortHub understands and [recipe] can be started with. */
     fun usable(recipe: Recipe): List<OptionSpec> = if (version != VERSION) emptyList() else options.filter { o ->
-        // Mono games follow the patched shims; IL2CPP games follow the loader, which currently only obeys its FPS limit.
-        o.valid && if (o.runner.isEmpty()) recipe.launch != null
-            else recipe.unity != null && (recipe.unity.il2cpp == null || o.runner.all { it == "fps" })
+        o.valid && if (o.runner.isEmpty()) recipe.launch != null else recipe.godot != null || recipe.unity != null && (recipe.unity.il2cpp == null || o.runner.all { it == "fps" })
     }
 
     companion object {
@@ -22,7 +20,7 @@ data class SettingsSpec(val version: Int = 1, val options: List<OptionSpec> = em
         /** The extras a choice may set. A game's path, saves folder and Steam id aren't settings. */
         val EXTRAS = setOf("porthub_touch", "porthub_layout")
         val FLAGS = setOf("porthub_pad_mouse")
-        /** What the Unity runner keeps for a game, over the bridge (BridgeProvider.SETTINGS). */
+        /** What the Unity and Godot runners keep for a game, over the bridge (BridgeProvider.SETTINGS). */
         val RUNNER = mapOf("height" to 360..4320, "fps" to 20..240)
     }
 }
@@ -33,7 +31,7 @@ enum class OptionTab {
     @SerialName("controls") CONTROLS,
 }
 
-/** One setting with a fixed list of [choices], applied through the port's intent extras or, for Unity games, the bridge. */
+/** One setting with a fixed list of [choices], applied through the port's intent extras or, for Unity and Godot games, the bridge. */
 @Serializable
 data class OptionSpec(val id: String, val tab: OptionTab, val name: String, val default: String, val choices: List<ChoiceSpec>) {
     val valid: Boolean get() = choices.size > 1 && choices.any { it.value == default } && choices.distinctBy { it.value }.size == choices.size &&
@@ -53,7 +51,7 @@ data class ChoiceSpec(
     val label: String,
     val extras: Map<String, String?> = emptyMap(),
     val flags: Map<String, Boolean> = emptyMap(),
-    /** Numbers for the Unity runner ([SettingsSpec.RUNNER]). One that isn't given is the game's own business. */
+    /** Numbers for the Unity or Godot runner ([SettingsSpec.RUNNER]). One that isn't given is the game's own business. */
     val runner: Map<String, Int> = emptyMap(),
 )
 
@@ -88,6 +86,15 @@ class GameSettings(private val store: Store) {
     fun branch(recipe: Recipe): String? = store.get("${recipe.id}|steam branch")?.takeIf { b -> recipe.steam.versions.any { it.branch == b } }
     fun setBranch(recipe: Recipe, branch: String) =
         store.put(mapOf("${recipe.id}|steam branch" to branch.takeIf { it != recipe.steam.versions.first().branch }))
+
+    /** The player's choice among [UnitySpec.others]: a [UnityRuntime.id], or "" for the recipe's own. Null: PortHub picks. */
+    fun runtime(recipe: Recipe): String? = store.get("${recipe.id}|runtime")
+    fun setRuntime(recipe: Recipe, id: String?) {
+        store.put(mapOf("${recipe.id}|runtime" to id.orEmpty()))
+        runtimeChanges.value += 1
+    }
+    /** Goes up with every [setRuntime]: open pages look their recipes up again. */
+    val runtimeChanges = kotlinx.coroutines.flow.MutableStateFlow(0)
 
     fun reset(recipe: Recipe) = store.put(options(recipe).associate { key(recipe, it) to null })
 

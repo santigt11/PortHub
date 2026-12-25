@@ -7,20 +7,27 @@ import org.junit.Test
 /** The global-layout sync decision, on plain strings: what each app holds is just JSON to it. */
 class TouchSyncTest {
     @Test fun inSyncNeedsNothing() {
-        assertEquals(GlobalTouchSync.Action.NONE, GlobalTouchSync.decide("g", "g", "g"))
-        assertEquals(GlobalTouchSync.Action.NONE, GlobalTouchSync.decide("g", null, "g"))
+        assertEquals(GlobalTouchSync.Action.NONE, GlobalTouchSync.decide("g", "g", "g", "s", false))
+        assertEquals(GlobalTouchSync.Action.NONE, GlobalTouchSync.decide("g", null, "g", "s", false))
     }
 
-    @Test fun editedInTheGameIsAdopted() {
-        assertEquals(GlobalTouchSync.Action.ADOPT_LOCAL, GlobalTouchSync.decide("edited", "g", "g"))
+    @Test fun editedInTheGameIsKeptAsThatGamesLayout() {
+        assertEquals(GlobalTouchSync.Action.KEEP_LOCAL, GlobalTouchSync.decide("edited", "g", "g", "s", false))
+        assertEquals(GlobalTouchSync.Action.KEEP_LOCAL, GlobalTouchSync.decide("edited", "g", "new", "s", true))
     }
 
-    @Test fun staleCopyGetsTheGlobalPushed() {
-        assertEquals(GlobalTouchSync.Action.PUSH_GLOBAL, GlobalTouchSync.decide("old", "old", "g"))
-        assertEquals(GlobalTouchSync.Action.PUSH_GLOBAL, GlobalTouchSync.decide("old", null, "g"))
+    @Test fun untouchedCopyGetsTheGlobalPushed() {
+        assertEquals(GlobalTouchSync.Action.PUSH_GLOBAL, GlobalTouchSync.decide("old", "old", "g", "s", false))
+        assertEquals(GlobalTouchSync.Action.PUSH_GLOBAL, GlobalTouchSync.decide("s", null, "g", "s", false))
     }
 
-    @Test fun globalEditedHereWinsOverAnUntouchedCopy() {
-        assertEquals(GlobalTouchSync.Action.PUSH_GLOBAL, GlobalTouchSync.decide("old", "old", "newer"))
+    @Test fun customLayoutSurvivesGlobalChanges() {
+        assertEquals(GlobalTouchSync.Action.KEEP_LOCAL, GlobalTouchSync.decide("custom", "custom", "new", "s", true))
+        assertEquals(GlobalTouchSync.Action.NONE, GlobalTouchSync.decide("new", "custom", "new", "s", true))
+    }
+
+    @Test fun existingNonStandardLayoutIsTreatedAsCustomOnFirstSync() {
+        assertEquals(GlobalTouchSync.Action.KEEP_LOCAL, GlobalTouchSync.decide("custom", null, "g", "s", false))
+        assertEquals(GlobalTouchSync.Action.PUSH_GLOBAL, GlobalTouchSync.decide("s", null, "g", "s", false))
     }
 }

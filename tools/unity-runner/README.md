@@ -28,8 +28,8 @@ Stacklands (recipe `stacklands-unity`, a Windows build of Unity 2022.3.4f1) adds
 - **Class libraries:** PortHub streams Unity's Linux Editor (`Unity-2022.3.4f1.tar.xz`, 3 GB) from Unity's server and keeps only `Editor/Data/MonoBleedingEdge/lib/mono/unityjit-linux` (44 MB). The folder sits about 650 MB into the archive, so the download stops after about 700 MB. The files are checked against one SHA-256 over all their hashes (`UnityClassLibs.kt`), and `prepare` gets the folder as its fourth argument.
 - **Shaders:** the patcher's `gles3` command is `scripts/unity_gles3.py` in C# (`patcher/Gles3.cs`). It reads and writes Shader objects with `patcher/UnityFile.cs` and the Unity 2022.3 layouts (`patcher/layouts-2022.3.json`, from UnityPy), and runs `libshaderxlat.so` (shaderxlat with HLSLcc, built for Android). On Stacklands it writes the same programs as the Python script.
 - **Controller:** `PortHub.AndroidInput.dll`, passed as `PATCH_ANDROID_INPUT`. The `-force-gles30` option reaches the player through `assets/porthub.properties` (`args=`).
-- **Touch gamepad:** when the recipe qualifies (`touch=on` in `porthub.properties`), `GameActivity` hosts PortHub's `TouchOverlay`; pad axes/buttons become synthetic Android gamepad events (`SOURCE_GAMEPAD|SOURCE_JOYSTICK`) and free fingers become touchscreens events injected into UnityPlayer. The overlay is not added for games with their own touch mod (Stacklands). Unity's own `TouchScreenKeyboard` requests the system keyboard only when a text field needs it.
-- **Log file:** the template's GameActivity writes the app's logcat to `Internal storage/PortHub/<folder>/last-run.log` on each start, so a crash can be read on a phone without adb.
+- **Touch gamepad:** when the recipe qualifies (`touch=on` in `porthub.properties`), `GameActivity` hosts PortHub's `TouchOverlay` and `VirtualPad` adds an Xbox controller to this app's Android input devices, so Unity and games' Input System or legacy Input read it as a normal controller. The overlay is not added for games with their own touch mod (Stacklands). Unity's own `TouchScreenKeyboard` requests the system keyboard only when a text field needs it.
+- **Log file:** the template's GameActivity writes the app's logcat to `Internal storage/PortHub/<folder>/last-run.log` on each start (the run before is `previous-run.log`), so a crash can be read on a phone without adb.
 - **Touch buttons:** the recipe's `mods` lists PortHub's own game mods. The build copies each one from `assets/unity/mods/<id>` to the saves folder's `Mods/`, where Stacklands' own mod loader finds it. `mods/stacklands-touch` (`porthub_touch`) adds three buttons under the time bar for the pause menu, pausing time and snapping cards to the grid: things a touchscreen can't otherwise reach. The buttons are copies of the game's fold button and call only the game's public methods, with no Harmony patches.
 
 Bomb Rush Cyberfunk (recipe `bomb-rush-cyberfunk-unity`, Unity 2021.3.20f1) uses the same steps with Unity 2021's player and class libraries, plus:
@@ -42,6 +42,7 @@ The 2022 player's libraries are copied in unpatched (the recipe's `player.libs`,
 Prebuilt pieces PortHub ships, all PortHub's own code:
 - `app/src/main/jniLibs/arm64-v8a/libunityprep.so`: built by the manual workflow `.github/workflows/unityprep-android.yml` (NativeAOT, linux-bionic-arm64).
 - `app/src/main/jniLibs/arm64-v8a/libshaderxlat.so`: built by the same workflow with the NDK, from `shaderxlat/` and Unity's HLSLcc (MIT, pinned commit).
+- `app/src/main/assets/unity/pad/<abi>/libporthub_pad.so`: built by `tools/bridge/pad/build.sh`; lets the touch controls appear as a controller (`tools/bridge/touch`, `VirtualPad.java`).
 - `app/src/main/assets/unity/PortHub.AndroidInput.dll`: built by `androidinput/build-dll-stubs.sh` against `androidinput/stubs/` and .NET Framework 4.x reference assemblies.
 - `app/src/main/assets/unity/mods/porthub_touch/PortHub.StacklandsTouch.dll`: built by `mods/stacklands-touch/build-dll-stubs.sh` against `mods/stacklands-touch/stubs/` and .NET Framework 4.x reference assemblies. `build-dll.sh` builds it against the game's own files, to check that both builds reference the same members.
 - `app/src/main/assets/unity/PortHub.AkPlayer.dll`: built by `akplayer/build-dll-stubs.sh` against `akplayer/stubs/` and .NET Framework 2.0/3.5 reference assemblies, so no game or Unity files are needed.
@@ -228,6 +229,22 @@ Bomb Rush Cyberfunk (Steam app 1353230) is a Windows build of Unity 2021.3.20f1 
 **PortHub's settings:** `GameActivity` puts the player's choices in the environment as `PORTHUB_HEIGHT` and `PORTHUB_FPS`. The shims for `Screen.SetResolution`, `QualitySettings.vSyncCount` and `Application.targetFrameRate` use them in place of the game's values. A game that never makes those calls can't be changed this way, so the patcher prints a `setting:` line for each one that applies.
 
 **Known gaps:** the instanced variants and the storage-buffer variants of `Particles/Standard` and the post-processing debug shaders are still untranslated. Materials no longer ask for the first, and GLES 3.0 never picks the second. Scripts that call `Graphics.DrawMeshInstanced` would still miss them. To test with adb, send buttons with `input gamepad keyevent`: plain `input keyevent` arrives as a new controller rather than as a button press.
+
+## Slime Rancher (Windows, Unity 2019.4)
+
+Slime Rancher (Steam app 433340, recipe `slime-rancher-unity`) is a Windows build of Unity 2019.4.29f1 (Mono) with Direct3D 11 shaders. The steps are Bomb Rush Cyberfunk's, except for the points below.
+
+**What's different:**
+- **Class libraries:** 2019.4's Linux Editor has them in `unityjit`, without `-linux`. The folder sits in the first 50 MB of the archive. The Android player has no `libmono-native.so`.
+- **Shaders:** 2019.4 keeps each program's parameters on the program itself and has no platform list or editor hash on the pass. The player refuses a GLES 3 shader unless every vertex program has a fragment entry with the same keywords, so `patcher/Gles2020.cs` adds empty ones. Without them everything is pink.
+- **LZMA bundle:** the credits are in an LZMA-compressed bundle. `patcher/Lzma.cs` reads it, and it is written back with LZ4.
+- **Realtime lighting:** the files in `GI/` end in `.sse`. The ARM player asks for `.neo`, so `prepare` renames them.
+- **Controllers:** InControl reads the Windows version to choose its layouts. The patcher makes it report Android and turns off its XInput and native managers.
+- **Resolution:** the game starts at 800x600 when there is no profile, and otherwise uses the size in the profile, which may come from a PC through Steam Cloud. The patcher uses the screen's own size for the default, for sizes larger than the screen and for other shapes.
+- **Crash reports:** the game sends errors to its developer through Sentry. The patcher switches that off, because errors from this port aren't theirs to fix.
+- **Libraries to stub:** `steam_api64,rail_api,discord-rpc,InControlNative,XInputInterface64,XGamingRuntimeThunks,Microsoft_Xbox_Services_141_GDK_C_Thunks,user32,kernel32`.
+
+**Known gaps:** some instanced variants of the GlitchVoxels, RecolorX8 PaintTri and legacy Diffuse and VertexLit shaders aren't translated.
 
 ## Darkwood (Linux, Unity 2021)
 

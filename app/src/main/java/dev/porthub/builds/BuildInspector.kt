@@ -15,6 +15,10 @@ data class BuildInspection(
     val unity: String? = null,
     /** True for IL2CPP, false for Mono, null when it isn't a Unity game or neither was found. */
     val il2cpp: Boolean? = null,
+    /** Set for GameMaker games. */
+    val gameMaker: GameMakerBuild? = null,
+    /** Set for .NET games whose framework was looked for and found. */
+    val framework: GameFramework? = null,
 )
 
 /** Reads a build's own files to tell what it is, whatever the store called it. Only headers are read, and only so many files. */
@@ -27,16 +31,26 @@ object BuildInspector {
             .onEnter { !it.name.startsWith(".") }
             .filter { it.isFile && it.extension.lowercase() in PROGRAMS }.take(MAX_FILES)
             .mapNotNullTo(mutableSetOf()) { executable(it)?.platform }
-        val data = unityDataDir?.let { findDir(root, it) } ?: return BuildInspection(platforms)
-        return BuildInspection(platforms, unityVersion(data), isIl2cpp(data))
+        val maker = find(root) { d -> File(d, GameMakerFile.NAME).takeIf { it.isFile } }?.let(GameMakerFile::read)
+        val data = unityDataDir?.let { findDir(root, it) } ?: return BuildInspection(platforms, gameMaker = maker)
+        return BuildInspection(platforms, unityVersion(data), isIl2cpp(data), maker)
     }
 
-    /** The folder [name] in [root] or up to three levels below it. */
-    fun findDir(root: File, name: String): File? {
+    /**
+     * The Unity data folder [name] in [root] or up to three levels below it. Another store may have named it after its own program, so
+     * without [name] it's the one folder that is a Unity game's data.
+     */
+    fun findDir(root: File, name: String): File? = find(root) { d -> File(d, name).takeIf { it.isDirectory } }
+        ?: find(root) { d ->
+            d.listFiles()?.filter { f -> f.isDirectory && f.name.endsWith("_Data", ignoreCase = true) && VERSION_FILES.any { File(f, it).isFile } }?.singleOrNull()
+        }
+
+    /** What [look] finds first in [root] or up to three levels below it. */
+    private fun find(root: File, look: (File) -> File?): File? {
         var level = listOf(root)
         repeat(4) {
-            level.firstNotNullOfOrNull { d -> File(d, name).takeIf { it.isDirectory } }?.let { return it }
-            level = level.flatMap { it.listFiles()?.filter(File::isDirectory).orEmpty() }
+            level.firstNotNullOfOrNull(look)?.let { return it }
+            level = level.flatMap { d -> d.listFiles()?.filter { it.isDirectory && !it.name.startsWith(".") }.orEmpty() }
         }
         return null
     }
@@ -44,21 +58,32 @@ object BuildInspector {
     /** A Windows (PE), Linux (ELF) or macOS (Mach-O) program or library; null for anything else. */
     fun executable(file: File): Executable? = runCatching {
         RandomAccessFile(file, "r").use { f ->
-            val head = f.read(0, 4096) ?: return null
-            if (head.remaining() < 20) return null
-            when {
-                head.getShort(0) == 0x5A4D.toShort() -> pe(f, head)
-                head.getInt(0) == 0x464C457F -> elf(head)
-                else -> machO(head)
-            }
+            program(f.read(0, 4096) ?: return null) { at, size -> f.read(at, size) }
         }
     }.getOrNull()
 
-    private fun pe(f: RandomAccessFile, head: ByteBuffer): Executable? {
+    /** The same from only the [start] of a file: at least its first 4096 bytes, or all of a smaller one. */
+    fun executable(start: ByteArray): Executable? = runCatching {
+        program(ByteBuffer.wrap(start).order(ByteOrder.LITTLE_ENDIAN)) { at, size ->
+            if (at + size > start.size) null else ByteBuffer.wrap(start.copyOfRange(at.toInt(), at.toInt() + size)).order(ByteOrder.LITTLE_ENDIAN)
+        }
+    }.getOrNull()
+
+    /** Whether a file called [name] is looked into for being a program. */
+    fun mayBeProgram(name: String) = name.substringAfterLast('.', "").lowercase() in PROGRAMS
+
+    private fun program(head: ByteBuffer, read: (Long, Int) -> ByteBuffer?): Executable? = when {
+        head.remaining() < 20 -> null
+        head.getShort(0) == 0x5A4D.toShort() -> pe(head, read)
+        head.getInt(0) == 0x464C457F -> elf(head)
+        else -> machO(head)
+    }
+
+    private fun pe(head: ByteBuffer, read: (Long, Int) -> ByteBuffer?): Executable? {
         if (head.remaining() < 64) return null
         val at = head.getInt(0x3C)
         if (at < 0) return null
-        val pe = f.read(at.toLong(), 6) ?: return null
+        val pe = read(at.toLong(), 6) ?: return null
         if (pe.remaining() < 6 || pe.getInt(0) != 0x4550) return null
         val arch = when (pe.getShort(4).toInt() and 0xFFFF) {
             0x14C -> "x86"; 0x8664 -> "x86_64"; 0xAA64 -> "arm64"; else -> "other"
@@ -91,12 +116,18 @@ object BuildInspector {
 
     /** The exact engine version ("2021.3.30f1") from a Unity game's data folder. */
     fun unityVersion(data: File): String? =
-        listOf("globalgamemanagers", "data.unity3d", "mainData").firstNotNullOfOrNull { name ->
+        VERSION_FILES.firstNotNullOfOrNull { name ->
             val f = File(data, name).takeIf { it.isFile } ?: return@firstNotNullOfOrNull null
             val head = ByteArray(128)
             val n = f.inputStream().use { it.read(head) }.coerceAtLeast(0)
-            UNITY_VERSION.find(String(head, 0, n, Charsets.ISO_8859_1))?.value
+            unityVersion(head.copyOf(n))
         }
+
+    /** The same from the first 128 bytes of one of [VERSION_FILES]. */
+    fun unityVersion(start: ByteArray): String? = UNITY_VERSION.find(String(start, Charsets.ISO_8859_1))?.value
+
+    /** The files of a Unity game's data folder that begin with the engine's version. */
+    val VERSION_FILES = listOf("globalgamemanagers", "data.unity3d", "mainData")
 
     private fun isIl2cpp(data: File): Boolean? = when {
         File(data, "il2cpp_data").isDirectory -> true

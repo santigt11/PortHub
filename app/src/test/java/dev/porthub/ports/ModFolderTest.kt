@@ -69,4 +69,45 @@ class ModFolderTest {
         assertThrows(IllegalArgumentException::class.java) { mods.set("../M", false) }
         assertThrows(IllegalArgumentException::class.java) { mods.folder("a//b") }
     }
+
+    private fun zip(vararg files: Pair<String, String>) = java.io.ByteArrayOutputStream().also { b ->
+        java.util.zip.ZipOutputStream(b).use { z -> files.forEach { (path, text) -> z.putNextEntry(java.util.zip.ZipEntry(path)); z.write(text.toByteArray()) } }
+    }.toByteArray().inputStream()
+
+    @Test fun `says what a mod lacks`() {
+        mod("CP", """{"Name": "Content Patcher", "UniqueID": "Pathos.CP"}""")
+        mod("Pack", """{"Name": "Pack", "UniqueID": "me.pack", "ContentPackFor": {"UniqueID": "pathos.cp"}, "Dependencies": [{"UniqueID": "x.maybe", "IsRequired": false}]}""")
+        mod("Needy", """{"name": "Needy", "id": "needy", "dependencies": ["gone"]}""")
+        fun problems() = ModFolder(dir).list().associate { it.name to it.problem }
+        assertEquals(mapOf("Content Patcher" to null, "Needy" to "Needs gone, which isn't here.", "Pack" to null), problems())
+        ModFolder(dir).set("CP", false)
+        assertEquals("Needs Content Patcher, which is off.", problems()["Pack"])
+        mod("Pack 2", """{"Name": "Copy", "UniqueID": "me.pack"}""")
+        assertEquals("This mod is here twice. Turn one of them off.", problems()["Copy"])
+        ModFolder(dir).set("Pack", false)
+        assertEquals(null, problems()["Copy"])
+        assertEquals(null, problems()["Pack"])
+    }
+
+    @Test fun `all mods go off, and only those come back`() {
+        mod("a", "{}"); mod("group/b", "{}"); mod("c", "{}")
+        val f = ModFolder(dir)
+        f.set("c", false)
+        f.allOff()
+        assertEquals(listOf("a" to false, "group/b" to false, "c" to false), f.list().sortedBy { it.id == "c" }.map { it.id to it.on })
+        assertTrue(f.canTurnBackOn())
+        f.allOff()
+        f.backOn()
+        assertEquals(setOf("a", "group/b"), f.list().filter { it.on }.map { it.id }.toSet())
+        assertFalse(f.canTurnBackOn())
+    }
+
+    @Test fun `a newer copy keeps the options, wherever the old one was`() {
+        mod("Old name", """{"id": "m", "version": "1"}""", """{"x": 1}""")
+        val f = ModFolder(dir)
+        f.set("Old name", false)
+        assertEquals(listOf("New"), f.add(zip("New/manifest.json" to """{"id": "m", "version": "2"}"""), "file"))
+        val only = f.list().single()
+        assertEquals(listOf("New", "2", true, "1"), listOf(only.id, only.version, only.on, only.options.single().value))
+    }
 }

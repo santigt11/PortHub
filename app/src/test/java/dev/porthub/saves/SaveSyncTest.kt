@@ -28,14 +28,15 @@ class SaveSyncTest {
         private var lists = 0
         fun put(path: String, text: String, time: Long = 1000) { files["%Root%$path"] = text.toByteArray() to time }
         fun text(path: String) = files["%Root%$path"]?.first?.decodeToString()
-        override suspend fun list(appId: Int): List<CloudFile> {
+        override suspend fun list(): List<CloudFile> {
             beforeList(++lists)
             return files.map { (p, f) -> CloudFile(p, p, f.first.size, f.second, MessageDigest.getInstance("SHA-1").digest(f.first)) }
         }
-        override suspend fun download(appId: Int, file: CloudFile, dest: File) {
+        override suspend fun download(file: CloudFile, dest: File) {
             dest.writeBytes(files.getValue(file.path).first.let { if (corrupt) ByteArray(it.size) else it })
         }
-        override suspend fun upload(appId: Int, files: Map<CloudFile, File>, onProgress: (String) -> Unit) {
+        override suspend fun newFile(path: String) = CloudFile(path, path, 0, 0, ByteArray(0))
+        override suspend fun upload(files: Map<CloudFile, File>, onProgress: (String) -> Unit) {
             uploads++
             files.entries.take(takeOnly).forEach { (c, f) -> this.files[c.path] = f.readBytes() to 2000L }
             if (takeOnly < files.size) throw IOException("connection lost")
@@ -51,7 +52,7 @@ class SaveSyncTest {
     @Before fun folders() { root = tmp.newFolder("saves"); backups = File(tmp.root, "backups"); state = File(tmp.root, "state/a.json") }
 
     private fun engine(upload: Boolean = true) =
-        SaveSync(cloud, 1, SaveSpec("%Root%", "x", listOf("logs/"), upload), root, backups, state, File(tmp.root, "staging"))
+        SaveSync(cloud, SaveSpec("%Root%", "x", listOf("logs/"), upload), root, backups, state, File(tmp.root, "staging"))
 
     private fun sync(answer: Side? = null, upload: Boolean = true, want: Side? = null, safe: () -> Unit = {}) =
         runBlocking { engine(upload).sync(want, { asked++; answer }, { safe() }, {}) }
@@ -66,6 +67,29 @@ class SaveSyncTest {
         assertFalse(File(root, "logs").exists())
         assertEquals(0, asked)
         assertNull(sync()!!.from)
+    }
+
+    /** As for a Steam game whose recipe names the files that may be new. */
+    private fun withNew() = SaveSpec("%Root%", "x", listOf("logs/"), upload = true, new = listOf("SavedGames/save*.cfg")).let { spec ->
+        SaveSync(cloud, spec, root, backups, state, File(tmp.root, "staging"), sendNew = spec::mayBeNew)
+    }
+
+    @Test fun anEmptyCloudGetsTheSavesTheRecipeNamesAndNothingElse() = runBlocking {
+        device("Prefs/settings.cfg", "s"); assertEquals("settings alone are no saves", SaveStatus.Kind.NOT_SYNCED, withNew().look(emptyList()).kind)
+        device("SavedGames/save_1.cfg", "one"); device("SavedGames/save_1.cfg.bak", "old"); assertEquals(SaveStatus.Kind.LOCAL_ONLY, withNew().look(emptyList()).kind); device("licenses/a.txt", "l"); device("SavedGames/sub/save_9.cfg", "no")
+        assertEquals(Side.DEVICE, withNew().sync(null, { asked++; null }, {}, {})!!.from)
+        assertEquals(listOf("%Root%SavedGames/save_1.cfg"), cloud.files.keys.toList())
+        assertNull(withNew().sync(null, { asked++; null }, {}, {})!!.from)
+        device("SavedGames/save_2.cfg", "two")
+        assertEquals(SaveStatus.Kind.CHANGED, withNew().look(cloud.list()).kind)
+        assertEquals(Side.DEVICE, withNew().sync(null, { asked++; null }, {}, {})!!.from)
+        assertEquals("two", cloud.text("SavedGames/save_2.cfg")); assertEquals(0, asked)
+    }
+
+    @Test fun aCloudWithSavesIsNotReplacedByNewOnesUnasked() = runBlocking {
+        cloud.put("SavedGames/save_1.cfg", "pc"); device("SavedGames/save_1.cfg", "here"); device("SavedGames/save_2.cfg", "two")
+        assertNull(withNew().sync(null, { asked++; null }, {}, {}))
+        assertEquals(1, asked); assertEquals(1, cloud.files.size); assertEquals("pc", cloud.text("SavedGames/save_1.cfg"))
     }
 
     @Test fun differentCopiesThatWereNeverSyncedAsk() {
@@ -213,5 +237,64 @@ class SaveSyncTest {
         assertFalse(engine().justWritten())
         device("logs/x", "log")
         assertFalse(engine().justWritten())
+    }
+
+    /** A game that keeps its own saves (Hades): [root] is only a copy of them. */
+    private val game = HashMap<String, String>()
+    private var gameOpen = false
+    private fun handOver(answer: Side? = null) = runBlocking {
+        root.deleteRecursively(); root.mkdirs()
+        game.forEach { (name, text) -> device(name, text) }
+        SaveSync(
+            cloud, SaveSpec("", "", upload = true), root, backups, state, File(tmp.root, "staging"),
+            place = { it.substringAfterLast('/').takeIf { n -> n.endsWith(".sav") } },
+            deliver = { names -> if (gameOpen) throw IOException("Quit the game"); names.forEach { game[it] = File(root, it).readText() } },
+        ).sync(null, { asked++; answer }, {}, {})
+    }
+
+    @Test fun aGameThatKeepsItsOwnSavesGetsAndSendsThem() {
+        cloud.put("Hades/1.sav", "pc"); cloud.put("Hades/other", "x")
+        assertEquals(Side.CLOUD, handOver()!!.from)
+        assertEquals(mapOf("1.sav" to "pc"), game.toMap())
+        game["1.sav"] = "played"
+        assertEquals(Side.DEVICE, handOver()!!.from)
+        assertEquals("played", cloud.text("Hades/1.sav"))
+        assertEquals("pc", File(backup("Steam Cloud"), "1.sav").readText())
+        assertEquals(0, asked)
+    }
+
+    @Test fun playingWhileTheQuestionIsOpenStopsTheSync() {
+        cloud.put("Hades/1.sav", "pc"); game["1.sav"] = "here"; device("1.sav", "here")
+        for (answer in Side.entries) assertThrows(IOException::class.java) { runBlocking {
+            SaveSync(cloud, SaveSpec("", "", upload = true), root, backups, state, File(tmp.root, "staging"), place = { it.substringAfterLast('/') },
+                deliver = { game["1.sav"] = "lost" }, unchanged = { if (game["1.sav"] != "here") throw IOException("changed") },
+            ).sync(null, { game["1.sav"] = "played"; answer }, {}, {})
+        } }
+        assertEquals("played", game["1.sav"]); assertEquals("pc", cloud.text("Hades/1.sav"))
+    }
+
+    @Test fun aSaveTheGameRefusedIsNotTakenForSynced() {
+        cloud.put("Hades/1.sav", "one"); handOver()
+        cloud.put("Hades/1.sav", "two"); gameOpen = true
+        assertThrows(IOException::class.java) { handOver() }
+        assertEquals("one", game["1.sav"])
+        gameOpen = false
+        // Still the cloud's turn: the old save must not go up over the new one.
+        assertEquals(Side.CLOUD, handOver()!!.from)
+        assertEquals("two", game["1.sav"]); assertEquals("two", cloud.text("Hades/1.sav"))
+    }
+
+    @Test fun aHandOverCutOffHalfwayIsDoneAgain() {
+        cloud.put("Hades/1.sav", "one"); handOver()
+        cloud.put("Hades/1.sav", "two")
+        val old = state.readText()
+        handOver()
+        // As if PortHub was closed after the game got the save and before that was written down.
+        val kept = backup("device")
+        val base = dev.porthub.ports.PortJson.decodeFromString(SyncState.serializer(), old)
+        state.writeText(dev.porthub.ports.PortJson.encodeToString(SyncState.serializer(), base.copy(
+            pending = PendingDownload(kept.path, listOf("1.sav"), emptyList(), mapOf("1.sav" to SaveSync.sha1(File(root, "1.sav")))))))
+        assertEquals(Side.CLOUD, handOver()!!.from)
+        assertEquals("two", game["1.sav"]); assertEquals(0, asked)
     }
 }

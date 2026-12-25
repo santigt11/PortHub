@@ -16,6 +16,18 @@ Steam app 1145360 splits [content](https://steamdb.info/depot/1145361/) and [rel
 
 Run the app unit tests with PORTHUB_HADES_DIR pointing to a Steam install for a read-only selection check. Set PORTHUB_HADES_IMPORT_TEST=1 as well to hash and import the files to temporary storage (about 4 GiB). Synthetic tests run without the game.
 
+## FPS setting
+
+The runner adds an Fps button to Options > Display. It limits frames in `present()` and keeps the choice in `porthub_fps.txt`. A limit at or above the screen's refresh rate does nothing, because every frame already waits for the screen. The button is x64 code placed in unused space in the engine. If the engine isn't the known build (38290), neither it nor the game's files are changed.
+
+The code's source is `fps_menu.S`. After changing it, make `fps_menu_blob.h` again, or add `--check` to compare the two:
+
+```sh
+python fps_menu.py "$NDK/toolchains/llvm/prebuilt/<host>/bin"
+```
+
+Two offsets in `probe.c` (`FPS_UPDATE_OFF` and `FPS_STATE_OFF`) must match the source.
+
 ## Native bridge
 
 Build with an Android NDK toolchain from this directory.

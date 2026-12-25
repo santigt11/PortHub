@@ -34,7 +34,7 @@ Each shows a short reason. To switch one on, remove its `later` text.
 | Discover > Lightweight ports | Port sizes | `DiscoverFront` |
 | Settings > Controller & touch | Default control profiles | `SettingsList` |
 | Settings > Save management | One list of every game's saves | `SettingsList` |
-| Settings > Support PortHub | A Ko-fi page to link to | `SettingsList` |
+| Settings > Support PortHub | A Ko-fi page to link to; built, off until then | `SettingsList` |
 | Settings > Appearance > Theme | Other themes | `LibrarySettings` |
 | Settings > Updates > Release channel | Preview releases | `SettingsScreen` |
 

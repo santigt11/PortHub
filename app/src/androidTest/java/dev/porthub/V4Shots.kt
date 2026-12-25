@@ -62,9 +62,9 @@ internal fun V4Shot(name: String) {
     androidx.compose.material3.Surface(Modifier.fillMaxSize(), color = androidx.compose.material3.MaterialTheme.colorScheme.background) { when (name) {
         "play" -> Page(darkwood, "Ready to play" to PanelColors.good, unity) { PrimaryButton("Play", icon = androidx.compose.material.icons.Icons.Outlined.PlayCircle) {} }
         "new" -> Page(darkwood, null, unity) { dev.porthub.ui.LevelPill(dev.porthub.ports.SetupLevel.ONE_CLICK); PrimaryButton("Set up game") {} }
-        "setup" -> Page(darkwood, null, unity) { SetupStageContent(view, onChecklist = {}) {} }
+        "setup" -> Page(darkwood, null, unity) { SetupStageContent(view, onChecklist = {}, onPause = {}, onMobile = null) {} }
         "checklist" -> Column(Modifier.fillMaxSize().padding(20.dp)) { SetupChecklist(view, "Darkwood") }
-        "manage" -> PanelBody { ManageGame(true, "Add to home screen", "Removes the app", "Not ready yet. Set up again, in Port details, gets the newest files.", null, {}, {}, {}, {}, {}) }
+        "manage" -> PanelBody { ManageGame(true, "Add to home screen", "Removes the app", "Not ready yet. Set up again, in Port details, gets the newest files.", null, onFavourite = {}, onHome = {}, onReport = {}, onUninstall = {}, onClose = {}) }
         "activity" -> ActivityScreen(tasks, false, {}, {}) {}
         "settings" -> dev.porthub.ui.SettingsScreen(false, {}, {}, {})
         "setdevice" -> dev.porthub.ui.SettingsScreen(false, {}, {}, {}, dev.porthub.ui.SettingsPage.DEVICE)

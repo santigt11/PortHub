@@ -65,8 +65,8 @@ import kotlinx.coroutines.withContext
 import kotlin.math.roundToInt
 
 /**
- * Settings → Controller & touch: the one touch layout every game shares. Saving it delivers it to each
- * installed game app; edits made in a game's quick menu are adopted back here when the player returns.
+ * Settings → Controller & touch: the one touch layout every game follows unless that game keeps a layout
+ * of its own. Saving it delivers it to each installed game app that hasn't changed its own layout.
  */
 @Composable
 internal fun GlobalTouchSetting() {
@@ -74,14 +74,66 @@ internal fun GlobalTouchSetting() {
     var kept by remember { mutableStateOf<TouchSettings?>(null) }
     LaunchedEffect(Unit) { kept = s.actions.globalTouchSettings() }
     Text(
-        "One layout for every game, saved in PortHub. It is handed to a game when it opens; a layout changed " +
-            "in a game's own quick menu comes back here when you leave the game.",
+        "One layout for every game, saved in PortHub. A game uses it unless you change that game's own " +
+            "layout in its Controls tab or in the game's quick menu.",
         style = MaterialTheme.typography.bodyMedium, color = PanelColors.subtle,
     )
     val settings = kept
     if (settings == null) LinearProgressIndicator(Modifier.fillMaxWidth())
     else key(settings) {
         TouchEditor(settings) { changed -> s.actions.saveGlobalTouch(changed) }
+    }
+}
+
+/** The touch controls of one game, in its Controls tab. Unchanged, it takes the global layout from Settings. */
+@Composable
+internal fun TouchSetting(recipe: Recipe, installed: Boolean, status: Result<PortStatus?>?, onSetUp: () -> Unit) {
+    val s = PortHubApp.services
+    val scope = rememberCoroutineScope()
+    var kept by remember(recipe.id) { mutableStateOf<Result<TouchSettings?>?>(null) }
+    var custom by remember(recipe.id) { mutableStateOf(s.actions.gameTouchCustom(recipe)) }
+    var version by remember(recipe.id) { mutableIntStateOf(0) }
+    val ready = status?.getOrNull()?.touch == true
+    LaunchedEffect(recipe.id, ready, version) { if (ready) kept = Result.success(s.actions.gameTouchSettings(recipe)) }
+    Text(
+        "This game's own layout. If it isn't changed here, it follows Settings → Controller & touch and takes " +
+            "the global layout when it opens.",
+        style = MaterialTheme.typography.bodyMedium, color = PanelColors.subtle,
+    )
+    when {
+        !installed -> Text("Set the game up first. Its touch controls can be changed here after that.", color = PanelColors.subtle)
+        status == null || (ready && kept == null) -> LinearProgressIndicator(Modifier.fillMaxWidth())
+        !ready -> {
+            Text("This game was set up before it had touch controls. Set it up again to use them; your saves stay.", color = PanelColors.subtle)
+            PanelButton("Set up again", onSetUp, primary = true)
+        }
+        else -> {
+            val settings = kept?.getOrNull()
+            if (settings == null) Text("The game's app didn't answer. Close this page and open it again.", color = PanelColors.subtle)
+            else {
+                key(settings) {
+                    TouchEditor(settings) { changed ->
+                        if (s.actions.portStatus(recipe)?.running == true) "The game is open. Quit it first, or use the PortHub button in the game."
+                        else {
+                            val error = s.actions.saveGameTouch(recipe, changed)
+                            if (error == null) { kept = Result.success(changed); custom = s.actions.gameTouchCustom(recipe) }
+                            error
+                        }
+                    }
+                }
+                if (custom) {
+                    Text("This game keeps its own layout; other games still follow the global one.", style = MaterialTheme.typography.bodyMedium, color = PanelColors.subtle)
+                    PanelButton("Use the global layout", {
+                        scope.launch {
+                            if (s.actions.useGlobalTouch(recipe)) {
+                                kept = Result.success(s.actions.gameTouchSettings(recipe))
+                                custom = false
+                            }
+                        }
+                    })
+                }
+            }
+        }
     }
 }
 
@@ -128,7 +180,7 @@ internal fun TouchEditor(saved: TouchSettings, onSave: suspend (TouchSettings) -
 
     if (naming) PanelDialog({ naming = false }) {
         var name by remember { mutableStateOf(profile.name) }
-        Text("Name this layout", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+        Text("Name this layout", style = MaterialTheme.typography.titleLarge)
         OutlinedTextField(name, { name = it }, Modifier.fillMaxWidth(), singleLine = true)
         PanelButton("Save name", { TouchSettings.text(name, 30).takeIf { it.isNotEmpty() }?.let { edit.begin(); edit.profile().name = it; touched() }; naming = false }, primary = true)
         PanelButton("Cancel", { naming = false })

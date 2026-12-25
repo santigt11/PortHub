@@ -45,6 +45,7 @@ public final class TouchOverlay implements InputManager.InputDeviceListener {
     private final String host;
     private final WindowManager windows;
     private final InputManager inputs;
+    private final int[] here = new int[2], there = new int[2];
     private TouchSettings settings;
     private FrameLayout root;
     private TouchView pad;
@@ -67,14 +68,25 @@ public final class TouchOverlay implements InputManager.InputDeviceListener {
             // The canonical Xbox pad is the single source runners read; the backend call stays for native runners.
             @Override public void pad(int buttons, float[] axes) { VirtualXboxPad.publish(buttons, axes); backend.pad(buttons, axes); }
             @Override public void menu() { openMenu(); }
-            @Override public void game(float x, float y, boolean down) { backend.touch(x, y, down); }
+            @Override public void game(float x, float y, boolean down) {
+                // The game's window may start beside a cutout, which this one covers.
+                View game = activity.getWindow().getDecorView();
+                pad.getLocationOnScreen(here);
+                game.getLocationOnScreen(there);
+                backend.touch(x + here[0] - there[0], y + here[1] - there[1], down);
+            }
         });
         root = new FrameLayout(activity);
         root.addView(pad, new FrameLayout.LayoutParams(-1, -1));
         root.setOnApplyWindowInsetsListener((v, insets) -> {
-            DisplayCutout cut = Build.VERSION.SDK_INT >= 28 ? insets.getDisplayCutout() : null;
-            if (cut == null) pad.insets(0, 0, 0, 0);
-            else pad.insets(cut.getSafeInsetLeft(), cut.getSafeInsetTop(), cut.getSafeInsetRight(), cut.getSafeInsetBottom());
+            if (Build.VERSION.SDK_INT >= 28) {
+                DisplayCutout cut = insets.getDisplayCutout();
+                if (cut != null) {
+                    pad.insets(cut.getSafeInsetLeft(), cut.getSafeInsetTop(), cut.getSafeInsetRight(), cut.getSafeInsetBottom());
+                    return insets;
+                }
+            }
+            pad.insets(0, 0, 0, 0);
             return insets;
         });
         // Not focusable, so controller buttons keep going to the game. FLAG_ALT_FOCUSABLE_IM keeps this panel
@@ -133,14 +145,17 @@ public final class TouchOverlay implements InputManager.InputDeviceListener {
 
     /** A real controller: phones list keys and sensors as input devices too. */
     public static boolean padConnected(InputManager inputs) {
-        for (int id : inputs.getInputDeviceIds()) {
-            InputDevice d = inputs.getInputDevice(id);
-            if (d == null || d.isVirtual() || (d.getSources() & InputDevice.SOURCE_GAMEPAD) != InputDevice.SOURCE_GAMEPAD) continue;
-            boolean[] has = d.hasKeys(KeyEvent.KEYCODE_BUTTON_A, KeyEvent.KEYCODE_BUTTON_B);
-            if (has[0] && has[1]) return true;
-        }
+        for (int id : inputs.getInputDeviceIds()) if (isPad(inputs.getInputDevice(id))) return true;
         return false;
     }
+    /** Not [VirtualPad]'s either: Android itself doesn't know that one, so it has no keys. */
+    static boolean isPad(InputDevice d) {
+        if (d == null || d.isVirtual() || (d.getSources() & InputDevice.SOURCE_GAMEPAD) != InputDevice.SOURCE_GAMEPAD) return false;
+        boolean[] has = d.hasKeys(KeyEvent.KEYCODE_BUTTON_A, KeyEvent.KEYCODE_BUTTON_B);
+        return has[0] && has[1];
+    }
+    /** Whether the player has the controls on, as last saved or changed in the menu. */
+    public boolean on() { return (settings == null ? load() : settings).on; }
 
     // ---------------------------------------------------------------- panels
 

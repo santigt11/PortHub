@@ -2,7 +2,7 @@ package dev.porthub.gog
 
 import android.content.Context
 import android.net.Uri
-import android.util.Log
+import dev.porthub.diagnostics.Log
 import dev.porthub.security.KeystoreCipher
 import dev.porthub.security.SecretCodec
 import dev.porthub.security.clearWebSignIns
@@ -12,6 +12,9 @@ import dev.porthub.security.sealLegacy
 import dev.porthub.builds.BuildPaths
 import dev.porthub.builds.BuildRequest
 import dev.porthub.builds.FileEntry
+import dev.porthub.builds.Original
+import dev.porthub.builds.OriginalList
+import dev.porthub.builds.Piece
 import dev.porthub.builds.Platform
 import dev.porthub.builds.StoreBuild
 import dev.porthub.builds.accountKey
@@ -20,6 +23,7 @@ import dev.porthub.store.LoginPages
 import dev.porthub.store.SpeedMeter
 import dev.porthub.store.Store
 import dev.porthub.store.StoreDownloader
+import dev.porthub.vault.OriginalLists
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
@@ -69,6 +73,8 @@ class GogClient(context: Context, private val http: OkHttpClient, private val sc
     private val tokenLock = Mutex()
 
     override val platforms = Store.GOG.platforms!!
+    /** The store's own id for the player, for keeping it out of reports. */
+    val userId: String? get() = prefs.getString(KEY_USER, null)
     override val account: String? get() = prefs.getString(KEY_USER, null)?.let { accountKey(Store.GOG, it) }
 
     private val _signedIn = MutableStateFlow(prefs.getString(KEY_REFRESH, null) != null)
@@ -109,6 +115,7 @@ class GogClient(context: Context, private val http: OkHttpClient, private val sc
      */
     fun logout() {
         prefs.edit().clear().apply()
+        cloudTokens.clear()
         cacheFile.delete()
         _library.value = emptyList()
         _signedIn.value = false
@@ -136,6 +143,43 @@ class GogClient(context: Context, private val http: OkHttpClient, private val sc
             .apply { j.str("user_id")?.let { putString(KEY_USER, it) } }
             .putLong(KEY_EXPIRES, System.currentTimeMillis() + (expiresIn - 120) * 1000)
             .apply()
+    }
+
+    // -------------------------------------------------------------- cloud saves
+
+    private class CloudGame(val clientId: String, val secret: String, val places: List<GogCloudSaves.Place>)
+    private val cloudGames = java.util.concurrent.ConcurrentHashMap<String, CloudGame>()
+    /** Kept in memory only: product and player -> a token for that game's saves, and when it runs out. */
+    private val cloudTokens = java.util.concurrent.ConcurrentHashMap<String, Pair<String, Long>>()
+
+    /** The way to a game's cloud saves: GOG gives a token for each game, for the ids in the game's own build list. [again]: the last one was refused. */
+    suspend fun cloudAccess(product: String, again: Boolean): GogCloudSaves.Access = withContext(Dispatchers.IO) {
+        val user = userId?.takeIf { signedIn.value } ?: throw IOException("Sign in to GOG first")
+        val game = cloudGames[product] ?: run {
+            val builds = getJson("$CONTENT/products/$product/os/windows/builds?&generation=2", auth = false).jsonObject["items"]?.jsonArray.orEmpty()
+            val link = builds.firstOrNull()?.jsonObject?.str("link") ?: throw NoCloudSaves("GOG has no cloud saves for this game.")
+            val build = getZlibJson(link).jsonObject
+            val id = build.str("clientId"); val secret = build.str("clientSecret")
+            if (id == null || secret == null) throw NoCloudSaves("GOG has no cloud saves for this game.")
+            val places = GogCloudSaves.places(getJson("https://remote-config.gog.com/components/galaxy_client/clients/$id?component_version=2.0.45", auth = false).jsonObject)
+            if (places.isEmpty()) throw NoCloudSaves("GOG has no cloud saves for this game.")
+            CloudGame(id, secret, places).also { cloudGames[product] = it }
+        }
+        val key = "$product $user"
+        val token = cloudTokens[key]?.takeIf { !again && System.currentTimeMillis() < it.second }?.first ?: run {
+            // This also makes sure the sign-in itself still works, and that its newest refresh token is the one used.
+            accessToken()
+            val j = tokenLock.withLock {
+                val refresh = prefs.getSecret(secrets, KEY_REFRESH) ?: throw IOException("Sign in to GOG first")
+                // Without a new session, so that the player's own sign-in stays as it is.
+                getJson("$AUTH/token?client_id=${game.clientId}&client_secret=${game.secret}&grant_type=refresh_token" +
+                    "&refresh_token=${Uri.encode(refresh)}&without_new_session=1", auth = false).jsonObject
+            }
+            val t = j.str("access_token") ?: throw IOException("GOG gave no access to this game's saves")
+            cloudTokens[key] = t to System.currentTimeMillis() + ((j["expires_in"]?.jsonPrimitive?.longOrNull ?: 3600) - 120) * 1000
+            t
+        }
+        GogCloudSaves.Access(user, game.clientId, token, game.places)
     }
 
     // ------------------------------------------------------------------ library
@@ -182,12 +226,12 @@ class GogClient(context: Context, private val http: OkHttpClient, private val sc
     // ----------------------------------------------------------------- download
 
     override suspend fun download(
-        game: LibraryGame, request: BuildRequest, dir: File, onProgress: (Float, String) -> Unit,
+        game: LibraryGame, request: BuildRequest, dir: File, onSize: (Long, Long) -> Unit, onProgress: (Float, String) -> Unit,
     ): StoreBuild =
         withContext(Dispatchers.IO) {
             check(request.platform in platforms) { "PortHub can't download ${request.platform.label} files from GOG" }
             dir.mkdirs()
-            if (request.platform == Platform.LINUX) return@withContext downloadLinux(game, dir, onProgress)
+            if (request.platform == Platform.LINUX) return@withContext downloadLinux(game, dir, onSize, onProgress)
             onProgress(0f, "Finding the Windows build…")
             val builds = getJson("$CONTENT/products/${game.id}/os/windows/builds?&generation=2").jsonObject
             val items = builds["items"]?.jsonArray?.map { it.jsonObject }.orEmpty()
@@ -244,6 +288,7 @@ class GogClient(context: Context, private val http: OkHttpClient, private val sc
 
             // Containers first: the small files are cut out of them afterwards.
             val (containers, rest) = files.partition { it.sfc == null && it.path.startsWith(".sfc/") }
+            onSize(rest.sumOf { it.size }, files.sumOf { f -> if (File(dir, f.path).length() == f.size) 0L else f.size })
             val gate = Semaphore(PARALLEL)
             coroutineScope {
                 containers.map { f -> async { gate.withPermit { fetchFile(dir, f, endpoints, done, ::report) } } }.awaitAll()
@@ -261,10 +306,43 @@ class GogClient(context: Context, private val http: OkHttpClient, private val sc
         }
 
     /**
+     * Every version of [productId] for Windows that GOG still publishes, newest first, as lists of files. Anybody may read these, so
+     * it needs no sign-in, and sends none along. A version for another language or 32-bit counts too.
+     */
+    suspend fun originals(productId: String, platform: Platform): List<OriginalList> = withContext(Dispatchers.IO) {
+        if (platform != Platform.WINDOWS) return@withContext emptyList()
+        val items = getJson("$CONTENT/products/$productId/os/windows/builds?generation=2", auth = false).jsonObject["items"]?.jsonArray.orEmpty()
+            .map { it.jsonObject }.filter { it["generation"]?.jsonPrimitive?.intOrNull == 2 }.take(MAX_VERSIONS)
+        val gate = Semaphore(PARALLEL)
+        // Versions share most of their depots.
+        val depots = java.util.concurrent.ConcurrentHashMap<String, kotlinx.coroutines.Deferred<List<Pair<String, Original>>>>()
+        coroutineScope {
+            items.map { build ->
+                async {
+                    val manifest = gate.withPermit { getZlibJson(build.str("link")!!).jsonObject }
+                    val ids = manifest["depots"]?.jsonArray.orEmpty().mapNotNull { it.jsonObject.str("manifest") }.distinct()
+                    val files = ids.map { id ->
+                        depots.computeIfAbsent(id) { async(start = kotlinx.coroutines.CoroutineStart.LAZY) { gate.withPermit { depotFiles(id) } } }
+                    }.awaitAll().flatten()
+                    OriginalList(Store.GOG, build.str("version_name"), OriginalLists.byPath(files, { it.first }, { it.second }))
+                }
+            }.awaitAll()
+        }
+    }
+
+    private suspend fun depotFiles(id: String): List<Pair<String, Original>> =
+        getZlibJson("$CDN/content-system/v2/meta/${galaxyPath(id)}").jsonObject["depot"]?.jsonObject?.get("items")?.jsonArray.orEmpty()
+            .map { it.jsonObject }.filter { it.str("type") == "DepotFile" }.map { f ->
+                val chunks = parseChunks(f["chunks"])
+                val size = if (chunks.isEmpty()) f["sfcRef"]?.jsonObject?.long("size") ?: 0 else chunks.sumOf { it.size }
+                f.str("path")!! to Original(size, pieces = chunks.map { Piece(it.size, it.md5) }.ifEmpty { null })
+            }
+
+    /**
      * GOG's Galaxy downloads have no Linux builds, only an installer script per game: see [GogInstaller]. Files that are
      * already right are kept, so an interrupted download carries on.
      */
-    private suspend fun downloadLinux(game: LibraryGame, dir: File, onProgress: (Float, String) -> Unit): StoreBuild {
+    private suspend fun downloadLinux(game: LibraryGame, dir: File, onSize: (Long, Long) -> Unit, onProgress: (Float, String) -> Unit): StoreBuild {
         onProgress(0f, "Finding the Linux build…")
         val installers = getJson("https://api.gog.com/products/${game.id}?expand=downloads").jsonObject["downloads"]?.jsonObject
             ?.get("installers")?.jsonArray?.map { it.jsonObject }.orEmpty().filter { it.str("os") == "linux" }
@@ -301,9 +379,7 @@ class GogClient(context: Context, private val http: OkHttpClient, private val sc
             f.isFile && f.length() == e.size && dev.porthub.builds.BuildCheck.hash(f, "crc32") == e.file.hash
         }
         val needed = missing.sumOf { it.size }
-        check(dir.usableSpace > needed + (256L shl 20)) {
-            "Not enough space: ${game.name} needs ${needed / (1L shl 30) + 1} GB more, and ${dir.usableSpace / (1L shl 30)} GB is free"
-        }
+        onSize(entries.sumOf { it.size }, needed)
         val total = entries.sumOf { it.packed }.coerceAtLeast(1)
         val done = AtomicLong(total - missing.sumOf { it.packed })
         val meter = SpeedMeter()
@@ -473,8 +549,9 @@ class GogClient(context: Context, private val http: OkHttpClient, private val sc
         private const val AUTH = "https://auth.gog.com"
         private const val CONTENT = "https://content-system.gog.com"
         private const val CDN = "https://gog-cdn-fastly.gog.com"
-        private const val USER_AGENT = "PortHub/0.1 (Android)"
+        internal const val USER_AGENT = "PortHub/0.1 (Android)"
         private const val PARALLEL = 8
+        private const val MAX_VERSIONS = 40
         private const val KEY_ACCESS = "access_token"
         private const val KEY_REFRESH = "refresh_token"
         private const val KEY_USER = "user_id"

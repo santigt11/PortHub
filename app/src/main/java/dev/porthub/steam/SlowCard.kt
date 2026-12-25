@@ -3,7 +3,7 @@ package dev.porthub.steam
 import android.os.Environment
 import android.os.ParcelFileDescriptor
 import android.system.Os
-import android.util.Log
+import dev.porthub.diagnostics.Log
 import `in`.dragonbra.javasteam.types.ChunkData
 import `in`.dragonbra.javasteam.types.FileData
 import okio.FileHandle

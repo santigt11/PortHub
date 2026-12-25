@@ -50,13 +50,8 @@ class MacBuilder(
         val unsigned = File(work, "${recipe.id}-unsigned.apk")
         val signed = File(work, "${recipe.id}.apk")
         try {
-            val props = "root=${root.path}\nexe=${spec.exe}\nhome=${home.path}\nlog=${File(root.parentFile, "Logs/game.log").path}\ndrivers=on\ntouch=on\n" + hostProperties()
-            val libs = (listOf(runner, File(libDir, "libc++_shared.so")) + DRIVER_HOOKS.map { File(libDir, it) })
-                .associate { it.name to it }
-            TemplateApk.write(
-                context, unity, unsigned, TEMPLATE, TEMPLATE_PACKAGE, TEMPLATE_TITLE,
-                packageName, recipe.game ?: recipe.name, icon, props, libs,
-            )
+            val props = "root=${root.path}\nexe=${spec.exe}\nhome=${home.path}\nlog=${File(root.parentFile, "Logs/game.log").path}\ndrivers=on\ntouch=on\n" + PortBridge.saveProperty(recipe, placer.savesDir(recipe)) + hostProperties()
+            RunnerApk(TEMPLATE, TEMPLATE_PACKAGE, TEMPLATE_TITLE).build(context, unity, unsigned, spec.packageName, recipe.game ?: recipe.name, icon, props, listOf(runner, File(libDir, "libc++_shared.so")) + DRIVER_HOOKS.map { File(libDir, it) })
             progress(null, "Signing the game's app")
             unity.sign(unsigned, signed)
             signed

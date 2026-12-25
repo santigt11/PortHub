@@ -12,12 +12,5 @@ namespace UnityEngine
     public sealed class Debug
     {
         public static void Log(object message) { }
-        public static void LogWarning(object message) { }
-    }
-
-    public struct Vector2
-    {
-        public float x, y;
-        public Vector2(float x, float y) { this.x = x; this.y = y; }
     }
 }

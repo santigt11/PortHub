@@ -39,8 +39,12 @@ data class LibraryGame(
     val isPlaceholder: Boolean get() = meta["placeholder"] == "true"
     /** A game PortHub has an installer for that isn't in the player's libraries (shown greyed out, see Services.unowned). */
     val isUnowned: Boolean get() = meta["unowned"] == "true"
-    /** Card badge: the store, or the console for backups. */
-    val badge: String get() = if (store == Store.BACKUP) Systems.label(meta["system"]) else store.label
+    /** In no library, but the player chose their own folder or zip of it. */
+    val isFromFiles: Boolean get() = isUnowned && meta["files"] == "true"
+    /** The player's own game, from a library or from their files. */
+    val isMine: Boolean get() = !isUnowned || isFromFiles
+    /** Card badge: the store, the console for backups, or the player's own files. */
+    val badge: String get() = if (isFromFiles) "Your files" else if (store == Store.BACKUP) Systems.label(meta["system"]) else store.label
     val branches: List<String> get() = meta["branches"]?.split(',')?.filter { it.isNotBlank() }.orEmpty()
 }
 
@@ -86,6 +90,10 @@ class GameFiles(private val context: Context) {
         return dir
     }
 
+    /** Every game folder in the places downloads go to, whether or not the game is in the library. */
+    fun stores(): List<File> = listOfNotNull(context.filesDir, context.getExternalFilesDir(null), card())
+        .flatMap { root -> Store.entries.map { File(root, it.name.lowercase()) } }.flatMap { it.listFiles().orEmpty().toList() }.filter { it.isDirectory }
+
     fun isDownloaded(game: LibraryGame) = prefs.getBoolean("done_${game.key}", false) && dir(game).exists()
     fun downloadedBranch(game: LibraryGame): String? = prefs.getString("branch_${game.key}", null)
 
@@ -106,6 +114,16 @@ class GameFiles(private val context: Context) {
     fun markDone(game: LibraryGame, branch: String? = null, record: BuildRecord? = null) {
         records.write(game.key, record)
         prefs.edit().putBoolean("done_${game.key}", true).putString("branch_${game.key}", branch).apply()
+    }
+
+    /** Whether the last download had the code [recipe] was tested with ([dev.porthub.builds.BuildCheck.tested]); null: not known. */
+    fun tested(game: LibraryGame, recipe: String): Boolean? = prefs.getString("tested_${game.key}_$recipe", null)?.substringAfter(' ')?.toBooleanStrictOrNull()
+
+    /** [tested], worked out by [check] unless [record]'s files were looked at before. */
+    fun tested(game: LibraryGame, recipe: String, record: BuildRecord, check: () -> Boolean?): Boolean? {
+        val kept = prefs.getString("tested_${game.key}_$recipe", null)
+        if (kept != null && kept.substringBefore(' ') == record.fingerprint) return kept.substringAfter(' ').toBooleanStrictOrNull()
+        return check().also { prefs.edit().putString("tested_${game.key}_$recipe", "${record.fingerprint} $it").apply() }
     }
 
     /** The build last copied in full to [target], a folder in shared storage. Null: none, or before PortHub kept this. */
@@ -168,8 +186,11 @@ interface StoreDownloader {
     /** Names the signed-in account ([dev.porthub.builds.accountKey]); null when not signed in or not known yet. */
     val account: String?
 
-    /** Fetches the newest build that answers [request], re-checks files already in [dir], and says which build it is. */
-    suspend fun download(game: LibraryGame, request: BuildRequest, dir: File, onProgress: (Float, String) -> Unit): StoreBuild
+    /**
+     * Fetches the newest build that answers [request], re-checks files already in [dir], and says which build it is. [onSize]
+     * gets the game's size and how much of it isn't in [dir] yet, before anything is written; it throws when that won't fit.
+     */
+    suspend fun download(game: LibraryGame, request: BuildRequest, dir: File, onSize: (total: Long, missing: Long) -> Unit, onProgress: (Float, String) -> Unit): StoreBuild
 }
 
 /** One JSON file per [BuildRecord]. Read once, then kept in memory: the game page asks on every redraw. */

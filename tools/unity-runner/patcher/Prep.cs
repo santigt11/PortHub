@@ -32,6 +32,8 @@ static class Prep
             var name = Path.GetFileName(f);
             if (name.EndsWith(".mdb") || name.EndsWith(".pdb") || name == "output_log.txt") continue;
             if (skipStreams && top == rel && Streams.IsStream(name)) continue;
+            // Realtime GI data comes per SIMD flavour: the ARM player asks for .neo, which has the .sse layout.
+            if (top == "GI" && rel.EndsWith(".sse")) rel = rel[..^4] + ".neo";
             var dst = Path.Combine(data, rel);
             Directory.CreateDirectory(Path.GetDirectoryName(dst)!);
             File.Copy(f, dst, true);
@@ -276,8 +278,8 @@ static class Prep
     public static void Settings(string path, IEnumerable<string> edits)
     {
         var d = File.ReadAllBytes(path);
-        // Unity 2020.3 (format 21) is read whole too, by layouts-2020.3.json
-        if (BinaryPrimitives.ReadUInt32BigEndian(d.AsSpan(8)) >= 22 || Encoding.ASCII.GetString(d, 20, 5) == "2020.") { Settings2022(path, d, edits); return; }
+        // Unity 2019.4 and 2020.3 (format 21) are read whole too, by layouts-2019.4.json and layouts-2020.3.json
+        if (BinaryPrimitives.ReadUInt32BigEndian(d.AsSpan(8)) >= 22 || Encoding.ASCII.GetString(d, 20, 5) is "2020." or "2019.") { Settings2022(path, d, edits); return; }
         var objects = ReadObjects(d);
         using var layouts = JsonDocument.Parse(Layouts(d));
         foreach (var e in edits)
@@ -476,10 +478,32 @@ static class Prep
         (0x2DF224, 0xE58401B4, NOP, "gamepad Select not a keyboard key"),
     };
 
+    const uint NOP64 = 0xD503201F;
+
+    /// <summary>
+    /// The same for that version's 64-bit engine (arm64-v8a, IL2CPP, Release). It takes Vulkan only when that's first in
+    /// the game's list, and threads its rendering without help.
+    /// </summary>
+    static readonly (int at, uint orig, uint patched, string what)[] Libunity64Patches =
+    {
+        (0x5573E0, 0x54000201, NOP64, "Vulkan renderer"),
+        (0x557400, 0x54000101, NOP64, "Vulkan renderer"),
+        (0x88EDE4, 0xB940C3E1, 0x528001A1, "accept Linux build target"),
+        (0x88FA34, 0xB940C3E1, 0x528001A1, "accept Linux build target"),
+        (0x871C44, 0x97F65FA5, 0x52800020, "skip async upload fence wait"),
+        (0x3588F4, 0xB9019A68, NOP64, "gamepad L1 not a keyboard key"),
+        (0x35888C, 0xB9019E69, NOP64, "gamepad R1 not a keyboard key"),
+        (0x358900, 0xB901A268, NOP64, "gamepad L2 not a keyboard key"),
+        (0x358894, 0xB901A669, NOP64, "gamepad R2 not a keyboard key"),
+        (0x358910, 0xB901B268, NOP64, "gamepad Start not a keyboard key"),
+        (0x35889C, 0xB901B669, NOP64, "gamepad Select not a keyboard key"),
+    };
+
     public static void Libunity(string src, string dst)
     {
         var d = File.ReadAllBytes(src);
-        foreach (var (at, orig, patched, what) in LibunityPatches)
+        var patches = d[4] == 2 ? Libunity64Patches : LibunityPatches;   // ELF class: 64-bit
+        foreach (var (at, orig, patched, what) in patches)
         {
             var cur = BinaryPrimitives.ReadUInt32LittleEndian(d.AsSpan(at));
             if (cur == patched) continue;
@@ -488,6 +512,6 @@ static class Prep
         }
         Directory.CreateDirectory(Path.GetDirectoryName(Path.GetFullPath(dst))!);
         File.WriteAllBytes(dst, d);
-        Console.WriteLine($"patched {LibunityPatches.Length} sites -> {dst}");
+        Console.WriteLine($"patched {patches.Length} sites -> {dst}");
     }
 }

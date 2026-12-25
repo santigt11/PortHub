@@ -25,7 +25,7 @@ for f in peload shim_core shim_misc shim_extra seh bridge plugins; do "$CC" $CF 
 "$CC" $TGT -c src/ncall.S -o $OUT/ncall.o
 find "$BLD/CMakeFiles/mainobj.dir" "$BLD/CMakeFiles/interpreter.dir" -name "*.o" ! -name "main.c.o" > $OUT/objs.txt
 case "$HOST" in windows*) while read o; do cygpath -m "$o"; done < $OUT/objs.txt > $OUT/objs.rsp;; *) cp $OUT/objs.txt $OUT/objs.rsp;; esac
-"$CC" $TGT -shared -fuse-ld=lld -Wl,--gc-sections -Wl,--exclude-libs,ALL -Wl,-soname,libil2cpp.so -o $OUT/libil2cpp.debug.so \
+"$CC" $TGT -shared -fuse-ld=lld -Wl,--build-id=sha1 -Wl,--gc-sections -Wl,--exclude-libs,ALL -Wl,-soname,libil2cpp.so -o $OUT/libil2cpp.debug.so \
   $OUT/bridge.o $OUT/plugins.o $OUT/ncall.o $OUT/embed.o $OUT/peload.o $OUT/shim_core.o $OUT/shim_misc.o $OUT/shim_extra.o $OUT/seh.o @$OUT/objs.rsp "$BLD/libdynarec.a" -lm -ldl -llog
 "$BIN/llvm-strip$EXE" -o $OUT/libil2cpp.so $OUT/libil2cpp.debug.so
 "$CC" --target=x86_64-linux-gnu -O2 -nostdlib -static -fuse-ld=lld -Wl,-e,_start src/stub.c -o $OUT/stub-x64

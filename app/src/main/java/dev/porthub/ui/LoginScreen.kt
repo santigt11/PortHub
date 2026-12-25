@@ -6,6 +6,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
@@ -50,6 +51,7 @@ fun LoginScreen(steam: SteamManager, state: SteamState) {
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(16.dp),
         ) {
+            androidx.compose.foundation.Image(androidx.compose.ui.res.painterResource(dev.porthub.R.drawable.porthub_mark), null, Modifier.width(128.dp))
             Text("PortHub", style = MaterialTheme.typography.headlineLarge)
             Text(
                 "Sign in to Steam to see which of your games have native Android ports.",
@@ -67,15 +69,15 @@ fun LoginScreen(steam: SteamManager, state: SteamState) {
                         else -> "Signing in…"
                     }
                 )
-                TextButton(onClick = steam::cancelLogin) { Text("Cancel") }
+                TextButton(modifier = Modifier.buttonRing(), onClick = steam::cancelLogin) { Text("Cancel") }
             } else if (state is SteamState.ShowQr) {
                 Text("Scan with the Steam Mobile app (Steam Guard → scan QR).", textAlign = TextAlign.Center)
                 QrCode(state.url)
-                TextButton(onClick = steam::cancelLogin) { Text("Cancel") }
+                TextButton(modifier = Modifier.buttonRing(), onClick = steam::cancelLogin) { Text("Cancel") }
             } else {
                 PrimaryTabRow(selectedTabIndex = tab, modifier = Modifier.widthIn(max = 480.dp)) {
-                    Tab(selected = tab == 0, onClick = { tab = 0 }, text = { Text("QR code") })
-                    Tab(selected = tab == 1, onClick = { tab = 1 }, text = { Text("Password") })
+                    Tab(modifier = Modifier.focusTint(), selected = tab == 0, onClick = { tab = 0 }, text = { Text("QR code") })
+                    Tab(modifier = Modifier.focusTint(), selected = tab == 1, onClick = { tab = 1 }, text = { Text("Password") })
                 }
                 if (state is SteamState.Failed) {
                     Text(state.message, color = MaterialTheme.colorScheme.error, textAlign = TextAlign.Center)
@@ -85,7 +87,7 @@ fun LoginScreen(steam: SteamManager, state: SteamState) {
                         "Recommended: your password never touches this app.",
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
-                    Button(onClick = steam::loginWithQr) { Text("Show QR code") }
+                    Button(modifier = Modifier.buttonRing(), onClick = steam::loginWithQr) { Text("Show QR code") }
                 } else {
                     PasswordForm(onSubmit = steam::loginWithPassword)
                 }
@@ -133,7 +135,7 @@ private fun PasswordForm(onSubmit: (String, String) -> Unit) {
         Button(
             onClick = { onSubmit(user, pass); pass = "" },
             enabled = user.isNotBlank() && pass.isNotEmpty(),
-            modifier = Modifier.align(Alignment.End),
+            modifier = Modifier.align(Alignment.End).buttonRing(),
         ) { Text("Sign in") }
     }
 }
@@ -150,7 +152,7 @@ private fun CodeDialog(title: String, body: String, onSubmit: (String) -> Unit, 
                 OutlinedTextField(code, { code = it.take(8) }, singleLine = true, label = { Text("Code") })
             }
         },
-        confirmButton = { TextButton(onClick = { onSubmit(code) }, enabled = code.length >= 5) { Text("Submit") } },
-        dismissButton = { TextButton(onClick = onCancel) { Text("Cancel") } },
+        confirmButton = { TextButton(modifier = Modifier.buttonRing(), onClick = { onSubmit(code) }, enabled = code.length >= 5) { Text("Submit") } },
+        dismissButton = { TextButton(modifier = Modifier.buttonRing(), onClick = onCancel) { Text("Cancel") } },
     )
 }

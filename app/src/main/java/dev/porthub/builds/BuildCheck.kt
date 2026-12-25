@@ -5,7 +5,10 @@ import java.io.IOException
 import java.security.MessageDigest
 
 /** The download isn't the build a recipe needs. The files are kept; [message] says what differs. */
-class WrongBuildException(message: String) : IOException(message)
+open class WrongBuildException(message: String) : IOException(message)
+
+/** Not a wrong build of the game, but another game. */
+class OtherGameException(message: String) : WrongBuildException(message)
 
 /** Decides whether files on the device are the build a recipe needs. No Android types, so it's all unit tested. */
 object BuildCheck {
@@ -47,26 +50,46 @@ object BuildCheck {
     }
 
     /** [file]'s hash as "algorithm:hex", or null for an algorithm that can't be computed here. */
-    fun hash(file: File, algorithm: String): String? {
+    fun hash(file: File, algorithm: String): String? = file.inputStream().use { hash(it, algorithm) }
+
+    /** The hash of what [input] holds, read to its end. [step] runs before every piece. */
+    fun hash(input: java.io.InputStream, algorithm: String, step: () -> Unit = {}): String? {
         val md = when (algorithm) {
             "sha1" -> MessageDigest.getInstance("SHA-1")
             "sha256" -> MessageDigest.getInstance("SHA-256")
             "md5" -> MessageDigest.getInstance("MD5")
             "crc32" -> {
                 val crc = java.util.zip.CRC32()
-                file.inputStream().use { i ->
-                    val buf = ByteArray(1 shl 18)
-                    while (true) { val n = i.read(buf); if (n < 0) break; crc.update(buf, 0, n) }
-                }
+                val buf = ByteArray(1 shl 18)
+                while (true) { step(); val n = input.read(buf); if (n < 0) break; crc.update(buf, 0, n) }
                 return "crc32:%08x".format(crc.value)
             }
             else -> return null
         }
-        file.inputStream().use { i ->
-            val buf = ByteArray(1 shl 18)
-            while (true) { val n = i.read(buf); if (n < 0) break; md.update(buf, 0, n) }
-        }
+        val buf = ByteArray(1 shl 18)
+        while (true) { step(); val n = input.read(buf); if (n < 0) break; md.update(buf, 0, n) }
         return "$algorithm:${md.digest().hex()}"
+    }
+
+    /**
+     * Whether a download has the same game code as one the setup was tested with, whichever store it's from. [tested] is
+     * [dev.porthub.ports.Recipe.tested]. Null: nothing is known to compare with. A file is only read when its store listed another
+     * kind of hash.
+     */
+    fun tested(tested: Map<String, List<String>>, files: List<FileEntry>, locate: (String) -> File?): Boolean? =
+        testedBy(tested, files) { path, kind -> locate(path)?.takeIf { it.isFile }?.let { hash(it, kind) } }
+
+    /** [tested], with [hashOf] giving a file's hash of one kind; null when there's no such file. */
+    fun testedBy(tested: Map<String, List<String>>, files: List<FileEntry>, hashOf: (path: String, kind: String) -> String?): Boolean? {
+        if (tested.isEmpty()) return null
+        return tested.all { (path, hashes) ->
+            // A store may put the whole game a folder deeper.
+            val entry = files.filter { it.path.equals(path, ignoreCase = true) || it.path.endsWith("/$path", ignoreCase = true) }.minByOrNull { it.path.length }
+            val listed = entry?.hash.orEmpty().lowercase()
+            val kinds = hashes.map { it.substringBefore(':') }.distinct()
+            if (listed.substringBefore(':') in kinds) listed in hashes
+            else kinds.any { hashOf(entry?.path ?: path, it) in hashes }
+        }
     }
 
     /** Files left in [dir] from an earlier build that the store no longer lists in [files]. */
@@ -107,6 +130,23 @@ object BuildCheck {
         if (found.il2cpp != null && found.il2cpp != il2cpp) throw WrongBuildException(
             "This copy of $game uses Unity's ${if (found.il2cpp) "IL2CPP" else "Mono"} build type, and PortHub's setup is " +
                 "for ${if (il2cpp) "IL2CPP" else "Mono"}. Your download was kept.",
+        )
+    }
+
+    /** Throws when a GameMaker game's code is compiled for the system it came from, which a GameMaker runner can't play. */
+    fun requireBytecode(found: BuildInspection, game: String) {
+        if (found.gameMaker?.compiled == true) throw WrongBuildException(
+            "This copy of $game is compiled for the system it was made for (GameMaker calls it YYC), and the runner this setup uses can't " +
+                "play that kind. The game was probably updated. Your download was kept.",
+        )
+    }
+
+    /** Throws when a .NET game is made with a framework that only Windows has, which a .NET runner can't play. */
+    fun requirePortable(found: BuildInspection, game: String) {
+        val framework = found.framework ?: return
+        if (!framework.portable) throw WrongBuildException(
+            "This copy of $game is made with ${framework.label}, which only works on Windows. The setup needs a version made with FNA or " +
+                "MonoGame for OpenGL. Your download was kept.",
         )
     }
 

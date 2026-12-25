@@ -49,6 +49,7 @@
       "steamAppIds": [
         504230
       ],
+      "dotNetRunner": true,
       "steam": {
         "os": "windows",
         "branches": [
@@ -69,8 +70,7 @@
           "**"
         ],
         "requiredFiles": [
-          "Celeste.exe",
-          "FNA.dll"
+          "Celeste.exe"
         ]
       },
       "embed": {
@@ -174,6 +174,7 @@
     },
     {
       "id": "stardew-cinderbox",
+      "androidApp": "com.chucklefish.stardewvalley",
       "noSource": true,
       "catalogId": "stardew-cinderbox",
       "name": "Stardew Valley (Cinderbox)",
@@ -402,6 +403,7 @@
     },
     {
       "id": "re3-gta3",
+      "androidApp": "com.rockstar.gta3",
       "catalogId": "re3-android-evolved",
       "name": "Grand Theft Auto III (RE3 Android Evolved)",
       "game": "Grand Theft Auto III",
@@ -1772,6 +1774,7 @@
     },
     {
       "id": "ff7recomp",
+      "androidApp": "com.square_enix.android_googleplay.FFVII",
       "name": "Final Fantasy VII (FF7Recomp)",
       "game": "Final Fantasy VII",
       "steamAppIds": [
@@ -2395,9 +2398,10 @@
       "notes": ""
     },
     {
-      "id": "buckshot-roulette-mobile",
-      "catalogId": "buckshot-roulette-mobile",
-      "name": "Buckshot Roulette Mobile",
+      "id": "buckshot-roulette-godot",
+      "tested": { "Buckshot Roulette_windows/Buckshot Roulette.exe": ["sha1:f2a207cf5996efdb39cc35e4a0614c6c1bd4052e"] },
+      "verified": true,
+      "name": "Buckshot Roulette (PortHub Godot runner)",
       "game": "Buckshot Roulette",
       "steamAppIds": [
         2835570
@@ -2406,18 +2410,926 @@
         "os": "windows",
         "branches": [
           "public"
+        ],
+        "files": [
+          "Buckshot Roulette_windows/Buckshot Roulette.exe"
         ]
       },
       "apk": {
-        "repo": "officialmelon/Buckshot-Roulette-Mobile",
-        "tag": "latest",
-        "assetPattern": "^Buckshot-Android-.*\\.apk$"
+        "packageName": "dev.porthub.buckshotroulette"
       },
       "data": {
-        "mode": "none"
+        "mode": "shared",
+        "target": "PortHub/Buckshot Roulette/Game",
+        "move": true,
+        "besideDownload": true,
+        "include": [
+          "Buckshot Roulette_windows/Buckshot Roulette.exe"
+        ],
+        "requiredFiles": [
+          "Buckshot Roulette_windows/Buckshot Roulette.exe"
+        ]
       },
-      "experimental": true,
-      "notes": "Installs the port only. Check its page for where the game files go."
+      "godot": {
+        "packageName": "dev.porthub.buckshotroulette",
+        "version": "4.1.1",
+        "engine": {
+          "url": "https://repo1.maven.org/maven2/org/godotengine/godot/4.1.1.stable/godot-4.1.1.stable.aar",
+          "files": {
+            "jni/arm64-v8a/libgodot_android.so": "f9f2c52e2867db83a1bc83c26199a69c5e8c6696622f25926ff7ebc425f33949",
+            "jni/arm64-v8a/libc++_shared.so": "41447603146d9d2c88b70a053eca4f47a48d8018c1256ed5ac294ccd13e81396"
+          }
+        },
+        "pack": "Buckshot Roulette_windows/Buckshot Roulette.exe",
+        "saves": "PortHub/Buckshot Roulette/Saves"
+      },
+      "settings": {
+        "version": 1,
+        "options": [
+          {
+            "id": "resolution",
+            "tab": "graphics",
+            "name": "Resolution",
+            "default": "game",
+            "choices": [
+              {
+                "value": "game",
+                "label": "Game default"
+              },
+              {
+                "value": "720",
+                "label": "720p (faster)",
+                "runner": {
+                  "height": 720
+                }
+              },
+              {
+                "value": "900",
+                "label": "900p",
+                "runner": {
+                  "height": 900
+                }
+              }
+            ]
+          },
+          {
+            "id": "fps",
+            "tab": "graphics",
+            "name": "Frame rate limit",
+            "default": "game",
+            "choices": [
+              {
+                "value": "game",
+                "label": "Game default"
+              },
+              {
+                "value": "30",
+                "label": "30 FPS (saves battery)",
+                "runner": {
+                  "fps": 30
+                }
+              },
+              {
+                "value": "60",
+                "label": "60 FPS",
+                "runner": {
+                  "fps": 60
+                }
+              }
+            ]
+          }
+        ]
+      },
+      "notes": "Runs the PC version you own on Godot's Android player. PortHub downloads the game (about 450 MB, 800 MB on the device) and Godot's player (18 MB), and builds a small app that plays it. The game can't reach Steam, so there's no multiplayer, leaderboard or achievements."
+    },
+    {
+      "id": "monomoon-godot",
+      "tested": { "MONOMOON.pck": ["sha1:3b3e068cef5eefcd975e07cc7a77c23ebd39fa29"] },
+      "verified": true,
+      "name": "MONOMOON (PortHub Godot runner)",
+      "game": "MONOMOON",
+      "steamAppIds": [
+        3285880
+      ],
+      "steam": {
+        "os": "windows",
+        "branches": [
+          "public"
+        ],
+        "files": [
+          "MONOMOON.pck"
+        ]
+      },
+      "apk": {
+        "packageName": "dev.porthub.monomoon"
+      },
+      "data": {
+        "mode": "shared",
+        "target": "PortHub/MONOMOON/Game",
+        "move": true,
+        "besideDownload": true,
+        "include": [
+          "MONOMOON.pck"
+        ],
+        "requiredFiles": [
+          "MONOMOON.pck"
+        ]
+      },
+      "godot": {
+        "packageName": "dev.porthub.monomoon",
+        "version": "4.6.3",
+        "engine": {
+          "url": "https://repo1.maven.org/maven2/org/godotengine/godot/4.6.3.stable/godot-4.6.3.stable.aar",
+          "files": {
+            "jni/arm64-v8a/libgodot_android.so": "b4085c7f15575246530474b1fa4291c70e4a8177173d2d6fc597300208cac282",
+            "jni/arm64-v8a/libc++_shared.so": "c4c2fe5cbcb1fba0003a31fc7ab29a9bb12df6cc187ec45a806462540e83d93b"
+          }
+        },
+        "pack": "MONOMOON.pck",
+        "saves": "PortHub/MONOMOON/Saves",
+        "needsSteam": true
+      },
+      "settings": {
+        "version": 1,
+        "options": [
+          {
+            "id": "resolution",
+            "tab": "graphics",
+            "name": "Resolution",
+            "default": "game",
+            "choices": [
+              {
+                "value": "game",
+                "label": "Game default"
+              },
+              {
+                "value": "720",
+                "label": "720p (faster)",
+                "runner": {
+                  "height": 720
+                }
+              },
+              {
+                "value": "900",
+                "label": "900p",
+                "runner": {
+                  "height": 900
+                }
+              }
+            ]
+          },
+          {
+            "id": "fps",
+            "tab": "graphics",
+            "name": "Frame rate limit",
+            "default": "game",
+            "choices": [
+              {
+                "value": "game",
+                "label": "Game default"
+              },
+              {
+                "value": "30",
+                "label": "30 FPS (saves battery)",
+                "runner": {
+                  "fps": 30
+                }
+              },
+              {
+                "value": "60",
+                "label": "60 FPS",
+                "runner": {
+                  "fps": 60
+                }
+              }
+            ]
+          }
+        ]
+      },
+      "notes": "Runs your own Steam copy on Godot's Android player. The game only starts once Steam confirms that you have it: PortHub asks when you press Play, and the answer holds for 30 days offline. No Steam achievements. Needs a controller, or a mouse and keyboard. Saves are in PortHub/MONOMOON/Saves, and sync with Steam Cloud when you ask. arm64.",
+      "saves": {
+        "cloud": "%WinAppDataRoaming%MONOMOON/",
+        "target": "PortHub/MONOMOON/Saves",
+        "upload": true,
+        "new": ["SavedGames/save*.cfg"],
+        "exclude": [
+          "logs/",
+          "shader_cache/",
+          "vulkan/"
+        ]
+      }
+    },
+    {
+      "id": "vital-shell-godot",
+      "tested": { "VitalShell.pck": ["sha1:c87a3439cbda5c53db5f850f80f26718d1a0de81"] },
+      "verified": true,
+      "name": "Vital Shell (PortHub Godot runner)",
+      "game": "Vital Shell",
+      "steamAppIds": [
+        3741860
+      ],
+      "steam": {
+        "os": "windows",
+        "branches": [
+          "public"
+        ],
+        "files": [
+          "VitalShell.pck"
+        ]
+      },
+      "apk": {
+        "packageName": "dev.porthub.vitalshell"
+      },
+      "data": {
+        "mode": "shared",
+        "target": "PortHub/Vital Shell/Game",
+        "move": true,
+        "besideDownload": true,
+        "include": [
+          "VitalShell.pck"
+        ],
+        "requiredFiles": [
+          "VitalShell.pck"
+        ]
+      },
+      "godot": {
+        "packageName": "dev.porthub.vitalshell",
+        "version": "4.4.1",
+        "engine": {
+          "url": "https://repo1.maven.org/maven2/org/godotengine/godot/4.4.1.stable/godot-4.4.1.stable.aar",
+          "files": {
+            "jni/arm64-v8a/libgodot_android.so": "d3bd3a6eaacf21d8a76a824231a62f9bf2b7736d51023a9ddd3ab1dea005a7d6",
+            "jni/arm64-v8a/libc++_shared.so": "f8ccc2038a0774cde288d8e58390236ad2605aad6515dfa0d146647cf40ddbb0"
+          }
+        },
+        "pack": "VitalShell.pck",
+        "saves": "PortHub/Vital Shell/Saves"
+      },
+      "settings": {
+        "version": 1,
+        "options": [
+          {
+            "id": "resolution",
+            "tab": "graphics",
+            "name": "Resolution",
+            "default": "game",
+            "choices": [
+              {
+                "value": "game",
+                "label": "Game default"
+              },
+              {
+                "value": "720",
+                "label": "720p (faster)",
+                "runner": {
+                  "height": 720
+                }
+              },
+              {
+                "value": "900",
+                "label": "900p",
+                "runner": {
+                  "height": 900
+                }
+              }
+            ]
+          },
+          {
+            "id": "fps",
+            "tab": "graphics",
+            "name": "Frame rate limit",
+            "default": "game",
+            "choices": [
+              {
+                "value": "game",
+                "label": "Game default"
+              },
+              {
+                "value": "30",
+                "label": "30 FPS (saves battery)",
+                "runner": {
+                  "fps": 30
+                }
+              },
+              {
+                "value": "60",
+                "label": "60 FPS",
+                "runner": {
+                  "fps": 60
+                }
+              }
+            ]
+          }
+        ]
+      },
+      "notes": "Runs your own Steam copy on Godot's Android player. No Steam achievements or leaderboards. Saves are in PortHub/Vital Shell/Saves; Steam Cloud saves can be brought in. arm64.",
+      "saves": {
+        "cloud": "%WinAppDataRoaming%Vital Shell/",
+        "target": "PortHub/Vital Shell/Saves",
+        "exclude": [
+          "logs/",
+          "shader_cache/",
+          "vulkan/"
+        ]
+      }
+    },
+    {
+      "id": "overlooting-godot",
+      "tested": { "Overlooting.exe": ["sha1:08a1ae9bcf4d0bd513454840002b32ebda9d7a13"] },
+      "verified": true,
+      "name": "Overlooting (PortHub Godot runner)",
+      "game": "Overlooting",
+      "steamAppIds": [
+        3410180
+      ],
+      "steam": {
+        "os": "windows",
+        "branches": [
+          "public"
+        ],
+        "files": [
+          "Overlooting.exe"
+        ]
+      },
+      "apk": {
+        "packageName": "dev.porthub.overlooting"
+      },
+      "data": {
+        "mode": "shared",
+        "target": "PortHub/Overlooting/Game",
+        "move": true,
+        "besideDownload": true,
+        "include": [
+          "Overlooting.exe"
+        ],
+        "requiredFiles": [
+          "Overlooting.exe"
+        ]
+      },
+      "godot": {
+        "packageName": "dev.porthub.overlooting",
+        "version": "4.4.1",
+        "engine": {
+          "url": "https://repo1.maven.org/maven2/org/godotengine/godot/4.4.1.stable/godot-4.4.1.stable.aar",
+          "files": {
+            "jni/arm64-v8a/libgodot_android.so": "d3bd3a6eaacf21d8a76a824231a62f9bf2b7736d51023a9ddd3ab1dea005a7d6",
+            "jni/arm64-v8a/libc++_shared.so": "f8ccc2038a0774cde288d8e58390236ad2605aad6515dfa0d146647cf40ddbb0"
+          }
+        },
+        "pack": "Overlooting.exe",
+        "saves": "PortHub/Overlooting/Saves"
+      },
+      "settings": {
+        "version": 1,
+        "options": [
+          {
+            "id": "resolution",
+            "tab": "graphics",
+            "name": "Resolution",
+            "default": "game",
+            "choices": [
+              {
+                "value": "game",
+                "label": "Game default"
+              },
+              {
+                "value": "720",
+                "label": "720p (faster)",
+                "runner": {
+                  "height": 720
+                }
+              },
+              {
+                "value": "900",
+                "label": "900p",
+                "runner": {
+                  "height": 900
+                }
+              }
+            ]
+          },
+          {
+            "id": "fps",
+            "tab": "graphics",
+            "name": "Frame rate limit",
+            "default": "game",
+            "choices": [
+              {
+                "value": "game",
+                "label": "Game default"
+              },
+              {
+                "value": "30",
+                "label": "30 FPS (saves battery)",
+                "runner": {
+                  "fps": 30
+                }
+              },
+              {
+                "value": "60",
+                "label": "60 FPS",
+                "runner": {
+                  "fps": 60
+                }
+              }
+            ]
+          }
+        ]
+      },
+      "notes": "Runs your own Steam copy on Godot's Android player. No Steam achievements or leaderboards. Saves are in PortHub/Overlooting/Saves; Steam Cloud saves can be brought in. arm64.",
+      "saves": {
+        "cloud": "%WinAppDataRoaming%Godot/app_userdata/Overlooting/",
+        "target": "PortHub/Overlooting/Saves",
+        "exclude": [
+          "logs/",
+          "shader_cache/",
+          "vulkan/"
+        ]
+      }
+    },
+    {
+
+      "id": "funi-raccoon-game-godot",
+      "verified": true,
+
+      "tested": {
+
+        "Funi_Raccoon_Game.pck": [
+
+          "sha1:6c1013c62333f067adf42775715c415c34485eed"
+
+        ]
+
+      },
+
+      "name": "Funi Raccoon Game (PortHub Godot runner)",
+
+      "game": "Funi Raccoon Game",
+
+      "steamAppIds": [
+
+        3599690
+
+      ],
+
+      "steam": {
+
+        "os": "windows",
+
+        "branches": [
+
+          "public"
+
+        ],
+
+        "files": [
+
+          "Funi_Raccoon_Game.pck"
+
+        ]
+
+      },
+
+      "apk": {
+
+        "packageName": "dev.porthub.funiraccoongame"
+
+      },
+
+      "data": {
+
+        "mode": "shared",
+
+        "target": "PortHub/Funi Raccoon Game/Game",
+
+        "move": true,
+
+        "besideDownload": true,
+
+        "include": [
+
+          "Funi_Raccoon_Game.pck"
+
+        ],
+
+        "requiredFiles": [
+
+          "Funi_Raccoon_Game.pck"
+
+        ]
+
+      },
+
+      "godot": {
+
+        "packageName": "dev.porthub.funiraccoongame",
+
+        "version": "4.6.3",
+
+        "engine": {
+
+          "url": "https://repo1.maven.org/maven2/org/godotengine/godot/4.6.3.stable/godot-4.6.3.stable.aar",
+
+          "files": {
+
+            "jni/arm64-v8a/libgodot_android.so": "b4085c7f15575246530474b1fa4291c70e4a8177173d2d6fc597300208cac282",
+
+            "jni/arm64-v8a/libc++_shared.so": "c4c2fe5cbcb1fba0003a31fc7ab29a9bb12df6cc187ec45a806462540e83d93b"
+
+          }
+
+        },
+
+        "pack": "Funi_Raccoon_Game.pck",
+
+        "saves": "PortHub/Funi Raccoon Game/Saves",
+
+        "loadFirst": "LevelChanger/all_levels/level_container_uid"
+
+      },
+
+      "settings": {
+
+        "version": 1,
+
+        "options": [
+
+          {
+
+            "id": "resolution",
+
+            "tab": "graphics",
+
+            "name": "Resolution",
+
+            "default": "game",
+
+            "choices": [
+
+              {
+
+                "value": "game",
+
+                "label": "Game default"
+
+              },
+
+              {
+
+                "value": "720",
+
+                "label": "720p (faster)",
+
+                "runner": {
+
+                  "height": 720
+
+                }
+
+              },
+
+              {
+
+                "value": "900",
+
+                "label": "900p",
+
+                "runner": {
+
+                  "height": 900
+
+                }
+
+              }
+
+            ]
+
+          },
+
+          {
+
+            "id": "fps",
+
+            "tab": "graphics",
+
+            "name": "Frame rate limit",
+
+            "default": "game",
+
+            "choices": [
+
+              {
+
+                "value": "game",
+
+                "label": "Game default"
+
+              },
+
+              {
+
+                "value": "30",
+
+                "label": "30 FPS (saves battery)",
+
+                "runner": {
+
+                  "fps": 30
+
+                }
+
+              },
+
+              {
+
+                "value": "60",
+
+                "label": "60 FPS",
+
+                "runner": {
+
+                  "fps": 60
+
+                }
+
+              }
+
+            ]
+
+          }
+
+        ]
+
+      },
+
+      "notes": "Runs your own Steam copy on Godot's Android player. No Steam achievements or leaderboards, and nothing is shown on Discord. Needs a controller. Starting takes about 40 seconds. Saves are in PortHub/Funi Raccoon Game/Saves; Steam Cloud saves can be brought in. arm64.",
+
+      "saves": {
+
+        "cloud": "%WinAppDataRoaming%Godot/app_userdata/Funi Raccoon Game Redux/",
+
+        "target": "PortHub/Funi Raccoon Game/Saves",
+
+        "exclude": [
+
+          "logs/",
+
+          "shader_cache/",
+
+          "vulkan/"
+
+        ]
+
+      }
+
+    },
+
+    {"id": "12-is-better-than-6-butterscotch", "tested": {"12ibt6Hi/data.win": ["sha1:8e8cdf347a07a85966aa45b53b5d11d431b14d3d"]}, "gameMakerRunner": true, "name": "12 is Better Than 6 (Butterscotch)", "game": "12 is Better Than 6", "steamAppIds": [410110], "apk": {"repo": "PepePondo/Butterscotch", "tag": "latest", "assetPattern": "^butterscotch-porthub\\.apk$", "packageName": "net.perfectdreams.butterscotch.porthub"}, "steam": {"os": "windows", "branches": ["public"], "files": ["12ibt6Hi/**"]}, "data": {"mode": "shared", "target": "PortHub/12 is Better Than 6", "include": ["12ibt6Hi/**"], "exclude": ["**/*.exe", "**/*.dll", "12ibt6Hi/Saves/**"], "requiredFiles": ["data.win"], "defaults": {"12ibt6Hi/Saves/settings.ini": ["[controls]", "controls=\"1\""]}}, "launch": {"activity": "net.perfectdreams.butterscotch.android.PortHubLaunchActivity", "gamePath": "PortHub/12 is Better Than 6/12ibt6Hi", "title": "12 is Better Than 6", "layout": [{"type": "AnalogJoystick", "positionX": 0.31, "positionY": 0.74, "scale": 0.36, "stick": "LEFT"}, {"type": "AnalogJoystick", "positionX": 0.87, "positionY": 0.72, "scale": 0.4, "stick": "RIGHT"}, {"type": "Key", "positionX": 0.94, "positionY": 0.36, "scale": 0.13, "binding": {"type": "GamepadButton", "device": 0, "button": 7}}, {"type": "Key", "positionX": 0.26, "positionY": 0.4, "scale": 0.13, "binding": {"type": "GamepadButton", "device": 0, "button": 6}}, {"type": "Key", "positionX": 0.94, "positionY": 0.2, "scale": 0.11, "binding": {"type": "GamepadButton", "device": 0, "button": 5}}, {"type": "Key", "positionX": 0.36, "positionY": 0.38, "scale": 0.11, "binding": {"type": "GamepadButton", "device": 0, "button": 4}}, {"type": "Key", "positionX": 0.69, "positionY": 0.9, "scale": 0.13, "binding": {"type": "GamepadButton", "device": 0, "button": 0}}, {"type": "Key", "positionX": 0.75, "positionY": 0.74, "scale": 0.11, "binding": {"type": "GamepadButton", "device": 0, "button": 1}}, {"type": "Key", "positionX": 0.62, "positionY": 0.8, "scale": 0.11, "binding": {"type": "GamepadButton", "device": 0, "button": 2}}, {"type": "Key", "positionX": 0.69, "positionY": 0.62, "scale": 0.11, "binding": {"type": "GamepadButton", "device": 0, "button": 3}}, {"type": "Key", "positionX": 0.55, "positionY": 0.94, "scale": 0.09, "binding": {"type": "GamepadButton", "device": 0, "button": 9}}, {"type": "Menu", "positionX": 0.95625, "positionY": 0.0625, "scale": 0.106}, {"type": "FastForward", "positionX": 0.9, "positionY": 0.0625, "scale": 0.107, "speed": 2.0, "toggle": true}]}, "saves": {"cloud": "", "target": "PortHub/12 is Better Than 6/12ibt6Hi/Saves"}, "notes": "Runs natively on PortHub's build of Butterscotch, an open-source GameMaker runner. Allow All files access on first launch. Plays with a controller, or with the on-screen sticks and buttons; menus work by tapping. The Apostles DLC isn't recognised. Saves stay on the device in PortHub/12 is Better Than 6/12ibt6Hi/Saves. No Steam achievements. arm64.", "verified": true},
+    {"id": "risk-of-rain-butterscotch", "gameMakerRunner": true, "name": "Risk of Rain (Butterscotch)", "game": "Risk of Rain", "steamAppIds": [248820], "apk": {"repo": "PepePondo/Butterscotch", "tag": "latest", "assetPattern": "^butterscotch-porthub\\.apk$", "packageName": "net.perfectdreams.butterscotch.porthub"}, "steam": {"os": "windows", "branches": ["public"]}, "data": {"mode": "shared", "target": "PortHub/Risk of Rain", "include": ["**"], "exclude": ["**/*.exe", "*.exe", "**/*.dll", "*.dll", "Saves/**"], "requiredFiles": ["data.win"], "defaults": {"Saves/Prefs.ini": ["[Joystick]", "joystick_on=\"1\"", "[Video Options]", "scale=\"3\""]}}, "launch": {"activity": "net.perfectdreams.butterscotch.android.PortHubLaunchActivity", "gamePath": "PortHub/Risk of Rain", "title": "Risk of Rain", "display": true, "layout": [{"type": "AnalogJoystick", "positionX": 0.13, "positionY": 0.72, "scale": 0.4, "stick": "LEFT"}, {"type": "Key", "positionX": 0.86, "positionY": 0.88, "scale": 0.13, "binding": {"type": "GamepadButton", "device": 0, "button": 0}}, {"type": "Key", "positionX": 0.94, "positionY": 0.73, "scale": 0.13, "binding": {"type": "GamepadButton", "device": 0, "button": 1}}, {"type": "Key", "positionX": 0.78, "positionY": 0.73, "scale": 0.13, "binding": {"type": "GamepadButton", "device": 0, "button": 2}}, {"type": "Key", "positionX": 0.86, "positionY": 0.58, "scale": 0.13, "binding": {"type": "GamepadButton", "device": 0, "button": 3}}, {"type": "Key", "positionX": 0.06, "positionY": 0.36, "scale": 0.12, "binding": {"type": "GamepadButton", "device": 0, "button": 4}}, {"type": "Key", "positionX": 0.94, "positionY": 0.38, "scale": 0.12, "binding": {"type": "GamepadButton", "device": 0, "button": 5}}, {"type": "Key", "positionX": 0.15, "positionY": 0.36, "scale": 0.12, "binding": {"type": "GamepadButton", "device": 0, "button": 6}}, {"type": "Key", "positionX": 0.85, "positionY": 0.38, "scale": 0.12, "binding": {"type": "GamepadButton", "device": 0, "button": 7}}, {"type": "Key", "positionX": 0.45, "positionY": 0.94, "scale": 0.09, "binding": {"type": "GamepadButton", "device": 0, "button": 8}}, {"type": "Key", "positionX": 0.55, "positionY": 0.94, "scale": 0.09, "binding": {"type": "GamepadButton", "device": 0, "button": 9}}, {"type": "Menu", "positionX": 0.95625, "positionY": 0.0625, "scale": 0.106}, {"type": "FastForward", "positionX": 0.9, "positionY": 0.0625, "scale": 0.107, "speed": 2.0, "toggle": true}]}, "saves": {"cloud": "", "target": "PortHub/Risk of Rain/Saves"}, "notes": "Runs natively on PortHub's build of Butterscotch, an open-source GameMaker runner. Allow All files access on first launch. Its menus were made for a mouse and work by tapping. Runs play with a controller, a keyboard, or the on-screen stick and buttons. Saves are in PortHub/Risk of Rain/Saves; Steam Cloud saves can be brought in. No Steam achievements. arm64.", "tested": {"data.win": ["sha1:13453e7a3f1653962578a8c827453702a16db52a"]}, "verified": true},
+    {"id": "deadbolt-butterscotch", "gameMakerRunner": true, "name": "DEADBOLT (Butterscotch)", "game": "DEADBOLT", "steamAppIds": [394970], "apk": {"repo": "PepePondo/Butterscotch", "tag": "latest", "assetPattern": "^butterscotch-porthub\\.apk$", "packageName": "net.perfectdreams.butterscotch.porthub"}, "steam": {"os": "windows", "branches": ["public"]}, "data": {"mode": "shared", "target": "PortHub/DEADBOLT", "include": ["**"], "exclude": ["**/*.exe", "*.exe", "**/*.dll", "*.dll"], "requiredFiles": ["data.win"]}, "launch": {"activity": "net.perfectdreams.butterscotch.android.PortHubLaunchActivity", "gamePath": "PortHub/DEADBOLT", "title": "DEADBOLT", "padKeys": {"move": [87, 83, 65, 68], "buttons": {"0": 69, "2": 82, "3": 81, "1": 27, "9": 27, "4": 32, "5": 32, "6": -2, "7": -1}}, "layout": [{"type": "AnalogJoystick", "positionX": 0.13, "positionY": 0.72, "scale": 0.4, "stick": "LEFT"}, {"type": "AnalogJoystick", "positionX": 0.87, "positionY": 0.72, "scale": 0.4, "stick": "RIGHT"}, {"type": "Key", "positionX": 0.94, "positionY": 0.36, "scale": 0.13, "binding": {"type": "GamepadButton", "device": 0, "button": 7}}, {"type": "Key", "positionX": 0.06, "positionY": 0.36, "scale": 0.13, "binding": {"type": "GamepadButton", "device": 0, "button": 6}}, {"type": "Key", "positionX": 0.94, "positionY": 0.2, "scale": 0.11, "binding": {"type": "GamepadButton", "device": 0, "button": 5}}, {"type": "Key", "positionX": 0.06, "positionY": 0.2, "scale": 0.11, "binding": {"type": "GamepadButton", "device": 0, "button": 4}}, {"type": "Key", "positionX": 0.69, "positionY": 0.9, "scale": 0.13, "binding": {"type": "GamepadButton", "device": 0, "button": 0}}, {"type": "Key", "positionX": 0.75, "positionY": 0.74, "scale": 0.11, "binding": {"type": "GamepadButton", "device": 0, "button": 1}}, {"type": "Key", "positionX": 0.62, "positionY": 0.8, "scale": 0.11, "binding": {"type": "GamepadButton", "device": 0, "button": 2}}, {"type": "Key", "positionX": 0.69, "positionY": 0.62, "scale": 0.11, "binding": {"type": "GamepadButton", "device": 0, "button": 3}}, {"type": "Key", "positionX": 0.5, "positionY": 0.94, "scale": 0.09, "binding": {"type": "GamepadButton", "device": 0, "button": 9}}, {"type": "Menu", "positionX": 0.95625, "positionY": 0.0625, "scale": 0.106}, {"type": "FastForward", "positionX": 0.9, "positionY": 0.0625, "scale": 0.107, "speed": 2.0, "toggle": true}]}, "saves": {"cloud": "%WinAppDataLocal%deadbolt_game/", "target": "PortHub/DEADBOLT/Saves"}, "notes": "Runs natively on PortHub's build of Butterscotch, an open-source GameMaker runner. Allow All files access on first launch. Plays with a controller, a keyboard, or the on-screen stick and buttons. Saves are in PortHub/DEADBOLT/Saves; Steam Cloud saves can be brought in. No Steam achievements. arm64.", "tested": {"data.win": ["sha1:13453a4108775b5cd8cca28f5b3678080ddf0eeb"]}, "verified": true},
+    {"id": "ballionaire-godot", "name": "Ballionaire (PortHub Godot runner)", "game": "Ballionaire", "steamAppIds": [2667120], "steam": {"os": "windows", "branches": ["public"], "files": ["ballionaire-windows.pck", "data_Ballionaire-4.2_windows_x86_64/*.dll"]}, "apk": {"packageName": "dev.porthub.ballionaire"}, "data": {"mode": "shared", "target": "PortHub/Ballionaire/Game", "move": true, "besideDownload": true, "include": ["ballionaire-windows.pck", "data_Ballionaire-4.2_windows_x86_64/*.dll"], "requiredFiles": ["ballionaire-windows.pck"]}, "godot": {"packageName": "dev.porthub.ballionaire", "version": "4.2.2", "engine": {"url": "https://github.com/godotengine/godot/releases/download/4.2.2-stable/godot-lib.4.2.2.stable.mono.template_release.aar", "files": {"jni/arm64-v8a/libgodot_android.so": "989885dce0a8260848fd33316be66d846ce34af8a436d7231e3ce3037961142c", "jni/arm64-v8a/libc++_shared.so": "41447603146d9d2c88b70a053eca4f47a48d8018c1256ed5ac294ccd13e81396"}}, "pack": "ballionaire-windows.pck", "saves": "PortHub/Ballionaire/Saves", "dotnet": {"name": "Ballionaire-4.2", "folder": "data_Ballionaire-4.2_windows_x86_64", "version": "8.0.11", "url": "https://api.nuget.org/v3-flatcontainer/microsoft.netcore.app.runtime.linux-bionic-arm64/8.0.11/microsoft.netcore.app.runtime.linux-bionic-arm64.8.0.11.nupkg", "sha256": "afd599779b8677ab665bb65aa713088202a4001abc105aca16144b84f1a63025"}}, "settings": {"version": 1, "options": [{"id": "resolution", "tab": "graphics", "name": "Resolution", "default": "game", "choices": [{"value": "game", "label": "Game default"}, {"value": "720", "label": "720p (faster)", "runner": {"height": 720}}, {"value": "900", "label": "900p", "runner": {"height": 900}}]}, {"id": "fps", "tab": "graphics", "name": "Frame rate limit", "default": "game", "choices": [{"value": "game", "label": "Game default"}, {"value": "30", "label": "30 FPS (saves battery)", "runner": {"fps": 30}}, {"value": "60", "label": "60 FPS", "runner": {"fps": 60}}]}]}, "notes": "Runs your own Steam copy on Godot's Android player. Played with a controller, by touch or with a mouse. A few animated figures, such as The Seeker, aren't shown. No Steam achievements. Saves are in PortHub/Ballionaire/Saves; Steam Cloud saves can be brought in. arm64.", "saves": {"cloud": "%WinAppDataRoaming%Godot/app_userdata/ballionaire/", "target": "PortHub/Ballionaire/Saves", "exclude": ["logs/", "shader_cache/", "vulkan/"]}, "verified": true, "tested": {"ballionaire-windows.pck": ["sha1:fe1e6b94ee3d304f5a3c03df58832ca8b7a70667"]}},
+    {"id": "arctic-eggs-godot", "name": "Arctic Eggs (PortHub Godot runner)", "game": "Arctic Eggs", "steamAppIds": [2763670], "steam": {"os": "windows", "branches": ["public"], "files": ["game.pck"]}, "apk": {"packageName": "dev.porthub.arcticeggs"}, "data": {"mode": "shared", "target": "PortHub/Arctic Eggs/Game", "move": true, "besideDownload": true, "include": ["game.pck"], "requiredFiles": ["game.pck"]}, "godot": {"packageName": "dev.porthub.arcticeggs", "version": "4.2.2", "engine": {"url": "https://repo1.maven.org/maven2/org/godotengine/godot/4.2.2.stable/godot-4.2.2.stable.aar", "files": {"jni/arm64-v8a/libgodot_android.so": "2a0763c8e3ff13f879c49513dcb9409d0ec06ed6dbeb575478841958d6196da8", "jni/arm64-v8a/libc++_shared.so": "41447603146d9d2c88b70a053eca4f47a48d8018c1256ed5ac294ccd13e81396"}}, "pack": "game.pck", "saves": "PortHub/Arctic Eggs/Saves", "opengl": true, "addons": [{"url": "https://github.com/godot-jolt/godot-jolt/releases/download/v0.12.0-stable/godot-jolt_v0.12.0-stable.zip", "files": {"addons/godot-jolt/android/libgodot-jolt_android-arm64.so": "df6fe2d0918b2cf57142cfe98ee1f9c38003568c23914862972591f9e5c0ced2"}}]}, "settings": {"version": 1, "options": [{"id": "resolution", "tab": "graphics", "name": "Resolution", "default": "game", "choices": [{"value": "game", "label": "Game default"}, {"value": "720", "label": "720p (faster)", "runner": {"height": 720}}, {"value": "900", "label": "900p", "runner": {"height": 900}}]}, {"id": "fps", "tab": "graphics", "name": "Frame rate limit", "default": "game", "choices": [{"value": "game", "label": "Game default"}, {"value": "30", "label": "30 FPS (saves battery)", "runner": {"fps": 30}}, {"value": "60", "label": "60 FPS", "runner": {"fps": 60}}]}]}, "notes": "Runs your own Steam copy on Godot's Android player, with the Jolt physics add-on the game is made with. Played with a controller. No Steam achievements. Saves are in PortHub/Arctic Eggs/Saves. arm64.", "verified": true, "tested": {"game.pck": ["sha1:b048e264c06e4d199baa646b0b6e06fa3dc77bd7"]}},
+    {"id": "black-hole-godot", "name": "A Game About Feeding A Black Hole (PortHub Godot runner)", "game": "A Game About Feeding A Black Hole", "steamAppIds": [3694480], "steam": {"os": "windows", "branches": ["public"], "files": ["A Game About Feeding A Black Hole.pck"]}, "apk": {"packageName": "dev.porthub.blackhole"}, "data": {"mode": "shared", "target": "PortHub/A Game About Feeding A Black Hole/Game", "move": true, "besideDownload": true, "include": ["A Game About Feeding A Black Hole.pck"], "requiredFiles": ["A Game About Feeding A Black Hole.pck"]}, "godot": {"packageName": "dev.porthub.blackhole", "version": "4.6.3", "engine": {"url": "https://repo1.maven.org/maven2/org/godotengine/godot/4.6.3.stable/godot-4.6.3.stable.aar", "files": {"jni/arm64-v8a/libgodot_android.so": "b4085c7f15575246530474b1fa4291c70e4a8177173d2d6fc597300208cac282", "jni/arm64-v8a/libc++_shared.so": "c4c2fe5cbcb1fba0003a31fc7ab29a9bb12df6cc187ec45a806462540e83d93b"}}, "pack": "A Game About Feeding A Black Hole.pck", "saves": "PortHub/A Game About Feeding A Black Hole/Saves"}, "settings": {"version": 1, "options": [{"id": "resolution", "tab": "graphics", "name": "Resolution", "default": "game", "choices": [{"value": "game", "label": "Game default"}, {"value": "720", "label": "720p (faster)", "runner": {"height": 720}}, {"value": "900", "label": "900p", "runner": {"height": 900}}]}, {"id": "fps", "tab": "graphics", "name": "Frame rate limit", "default": "game", "choices": [{"value": "game", "label": "Game default"}, {"value": "30", "label": "30 FPS (saves battery)", "runner": {"fps": 30}}, {"value": "60", "label": "60 FPS", "runner": {"fps": 60}}]}]}, "notes": "Runs your own Steam copy on Godot's Android player. Played by touch, with a mouse or with a controller. No Steam achievements. Saves are in PortHub/A Game About Feeding A Black Hole/Saves; Steam Cloud saves can be brought in. arm64.", "saves": {"cloud": "%WinAppDataRoaming%A Game About Feeding A Black Hole/", "target": "PortHub/A Game About Feeding A Black Hole/Saves", "exclude": ["logs/", "shader_cache/", "vulkan/"]}, "verified": true, "tested": {"A Game About Feeding A Black Hole.pck": ["sha1:26007fafc8ab4ec5d2130329bb1e1fbe7ba88067"]}},
+  {"id": "outhold-godot", "name": "Outhold (PortHub Godot runner)", "game": "Outhold", "steamAppIds": [3767740], "steam": {"os": "windows", "branches": ["public"], "files": ["windows/outhold_windows.pck"]}, "apk": {"packageName": "dev.porthub.outhold"}, "data": {"mode": "shared", "target": "PortHub/Outhold/Game", "move": true, "besideDownload": true, "include": ["windows/outhold_windows.pck"], "requiredFiles": ["windows/outhold_windows.pck"]}, "godot": {"packageName": "dev.porthub.outhold", "version": "4.6.3", "engine": {"url": "https://repo1.maven.org/maven2/org/godotengine/godot/4.6.3.stable/godot-4.6.3.stable.aar", "files": {"jni/arm64-v8a/libgodot_android.so": "b4085c7f15575246530474b1fa4291c70e4a8177173d2d6fc597300208cac282", "jni/arm64-v8a/libc++_shared.so": "c4c2fe5cbcb1fba0003a31fc7ab29a9bb12df6cc187ec45a806462540e83d93b"}}, "pack": "windows/outhold_windows.pck", "saves": "PortHub/Outhold/Saves"}, "settings": {"version": 1, "options": [{"id": "resolution", "tab": "graphics", "name": "Resolution", "default": "game", "choices": [{"value": "game", "label": "Game default"}, {"value": "720", "label": "720p (faster)", "runner": {"height": 720}}, {"value": "900", "label": "900p", "runner": {"height": 900}}]}, {"id": "fps", "tab": "graphics", "name": "Frame rate limit", "default": "game", "choices": [{"value": "game", "label": "Game default"}, {"value": "30", "label": "30 FPS (saves battery)", "runner": {"fps": 30}}, {"value": "60", "label": "60 FPS", "runner": {"fps": 60}}]}]}, "notes": "Runs your own Steam copy on Godot's Android player. Played by touch or with a mouse. No Steam achievements. Saves are in PortHub/Outhold/Saves; Steam Cloud saves can be brought in. arm64.", "saves": {"cloud": "%WinAppDataRoaming%Godot/app_userdata/Outhold/", "target": "PortHub/Outhold/Saves", "exclude": ["logs/", "shader_cache/", "vulkan/"]}, "androidApp": "com.tellusgames.outhold", "tested": {"windows/outhold_windows.pck": ["sha1:630f6a5d313ddc6ec5c72307c039300cebd94bfb"]}, "verified": true},
+    {"id": "magic-archery-godot", "name": "Magic Archery (PortHub Godot runner)", "game": "Magic Archery", "steamAppIds": [2905170], "steam": {"os": "windows", "branches": ["public"], "files": ["Magic Archery.pck"]}, "apk": {"packageName": "dev.porthub.magicarchery"}, "data": {"mode": "shared", "target": "PortHub/Magic Archery/Game", "move": true, "besideDownload": true, "include": ["Magic Archery.pck"], "requiredFiles": ["Magic Archery.pck"]}, "godot": {"packageName": "dev.porthub.magicarchery", "version": "4.2.2", "engine": {"url": "https://repo1.maven.org/maven2/org/godotengine/godot/4.2.2.stable/godot-4.2.2.stable.aar", "files": {"jni/arm64-v8a/libgodot_android.so": "2a0763c8e3ff13f879c49513dcb9409d0ec06ed6dbeb575478841958d6196da8", "jni/arm64-v8a/libc++_shared.so": "41447603146d9d2c88b70a053eca4f47a48d8018c1256ed5ac294ccd13e81396"}}, "pack": "Magic Archery.pck", "saves": "PortHub/Magic Archery/Saves"}, "settings": {"version": 1, "options": [{"id": "resolution", "tab": "graphics", "name": "Resolution", "default": "game", "choices": [{"value": "game", "label": "Game default"}, {"value": "720", "label": "720p (faster)", "runner": {"height": 720}}, {"value": "900", "label": "900p", "runner": {"height": 900}}]}, {"id": "fps", "tab": "graphics", "name": "Frame rate limit", "default": "game", "choices": [{"value": "game", "label": "Game default"}, {"value": "30", "label": "30 FPS (saves battery)", "runner": {"fps": 30}}, {"value": "60", "label": "60 FPS", "runner": {"fps": 60}}]}]}, "notes": "Runs your own Steam copy on Godot's Android player. Played by touch or with a mouse. No Steam achievements. Saves are in PortHub/Magic Archery/Saves; Steam Cloud saves can be brought in. arm64.", "saves": {"cloud": "%WinAppDataRoaming%Godot/app_userdata/Magic Archery/", "target": "PortHub/Magic Archery/Saves", "exclude": ["logs/", "shader_cache/", "vulkan/"]}, "verified": true, "tested": {"Magic Archery.pck": ["sha1:9ebd6bf433b20427ec5256b2a4f63d59d3b337e8"]}},
+    {"id": "batman-arkham-city", "name": "Batman: Arkham City GOTY (BatmanArkhamCityRecomp)", "game": "Batman: Arkham City GOTY", "aliases": ["Batman: Arkham City - Game of the Year Edition"], "steamAppIds": [200260], "steam": {"os": "windows", "branches": ["public"], "files": ["BmGame/**", "Engine/**"]}, "apk": {"repo": "Plastiquewind/BatmanArkhamCityRecomp", "tag": "latest", "assetPattern": "^batman-arkham-city-.*\\.apk$"}, "data": {"mode": "stage", "target": "PortHub/Batman Arkham City/Game", "include": ["BmGame/**", "Engine/**"], "requiredFiles": ["BmGame/CookedPCConsole/BmGame.upk", "BmGame/CookedPCConsole/Startup.upk", "BmGame/Config/DefaultEngine.ini"], "move": true, "besideDownload": true}, "notes": "A community port for Android 11 or later and Adreno graphics (Snapdragon). A controller is recommended. The download is about 17 GB. Graphics, resolution and the frame rate are set in the port itself, under Display & graphics. PortHub can't sync the saves: they're kept inside the port's app folder and are deleted when you uninstall it.", "portSteps": ["Open the port with Launch below. Tap Allow, turn on access to all files, and go back.", "On the Game page, tap Folder and choose PortHub/Batman Arkham City/Game. It's on your SD card if PortHub downloads go there: open the picker's menu at the top left to switch to the card.", "When it says Ready to play, tap Play. The folder is remembered; you press Play each time you start the game."], "tested": {"BmGame/CookedPCConsole/BmGame.upk": ["sha1:b6a04b9a64eefe26b2ecbdd92bd7696c07191097"]}, "verified": true},
+    {
+      "id": "digseum-godot",
+      "verified": true,
+      "tested": {
+        "Digseum.pck": [
+          "sha1:4676bf579adb02321accf5165a7c499e1a7f9638"
+        ]
+      },
+      "name": "Digseum (PortHub Godot runner)",
+      "game": "Digseum",
+      "steamAppIds": [
+        3361470
+      ],
+      "steam": {
+        "os": "windows",
+        "branches": [
+          "public"
+        ],
+        "files": [
+          "Digseum.pck"
+        ]
+      },
+      "apk": {
+        "packageName": "dev.porthub.digseum"
+      },
+      "data": {
+        "mode": "shared",
+        "target": "PortHub/Digseum/Game",
+        "move": true,
+        "besideDownload": true,
+        "include": [
+          "Digseum.pck"
+        ],
+        "requiredFiles": [
+          "Digseum.pck"
+        ]
+      },
+      "godot": {
+        "packageName": "dev.porthub.digseum",
+        "version": "4.2.2",
+        "engine": {
+          "url": "https://repo1.maven.org/maven2/org/godotengine/godot/4.2.2.stable/godot-4.2.2.stable.aar",
+          "files": {
+            "jni/arm64-v8a/libgodot_android.so": "2a0763c8e3ff13f879c49513dcb9409d0ec06ed6dbeb575478841958d6196da8",
+            "jni/arm64-v8a/libc++_shared.so": "41447603146d9d2c88b70a053eca4f47a48d8018c1256ed5ac294ccd13e81396"
+          }
+        },
+        "pack": "Digseum.pck",
+        "saves": "PortHub/Digseum/Saves",
+        "needsSteam": true
+      },
+      "settings": {
+        "version": 1,
+        "options": [
+          {
+            "id": "resolution",
+            "tab": "graphics",
+            "name": "Resolution",
+            "default": "game",
+            "choices": [
+              {
+                "value": "game",
+                "label": "Game default"
+              },
+              {
+                "value": "720",
+                "label": "720p (faster)",
+                "runner": {
+                  "height": 720
+                }
+              },
+              {
+                "value": "900",
+                "label": "900p",
+                "runner": {
+                  "height": 900
+                }
+              }
+            ]
+          },
+          {
+            "id": "fps",
+            "tab": "graphics",
+            "name": "Frame rate limit",
+            "default": "game",
+            "choices": [
+              {
+                "value": "game",
+                "label": "Game default"
+              },
+              {
+                "value": "30",
+                "label": "30 FPS (saves battery)",
+                "runner": {
+                  "fps": 30
+                }
+              },
+              {
+                "value": "60",
+                "label": "60 FPS",
+                "runner": {
+                  "fps": 60
+                }
+              }
+            ]
+          }
+        ]
+      },
+      "notes": "Runs your own Steam copy on Godot's Android player. The game only starts once Steam confirms that you have it: PortHub asks when you press Play, and the answer holds for 30 days offline. Played by touch or with a mouse. No Steam achievements. Saves are in PortHub/Digseum/Saves; Steam Cloud saves can be brought in. arm64.",
+      "saves": {
+        "cloud": "%WinAppDataRoaming%Digseum/",
+        "target": "PortHub/Digseum/Saves",
+        "exclude": [
+          "logs/",
+          "shader_cache/",
+          "vulkan/"
+        ]
+      }
+    },
+    {
+      "id": "nodebuster-godot",
+      "verified": true,
+      "tested": {
+        "Nodebuster.pck": [
+          "sha1:6abf87365eaa2f92c263ab203124f2b5a72eb9ac"
+        ]
+      },
+      "name": "Nodebuster (PortHub Godot runner)",
+      "game": "Nodebuster",
+      "steamAppIds": [
+        3107330
+      ],
+      "steam": {
+        "os": "windows",
+        "branches": [
+          "public"
+        ],
+        "files": [
+          "Nodebuster.pck"
+        ]
+      },
+      "apk": {
+        "packageName": "dev.porthub.nodebuster"
+      },
+      "data": {
+        "mode": "shared",
+        "target": "PortHub/Nodebuster/Game",
+        "move": true,
+        "besideDownload": true,
+        "include": [
+          "Nodebuster.pck"
+        ],
+        "requiredFiles": [
+          "Nodebuster.pck"
+        ]
+      },
+      "godot": {
+        "packageName": "dev.porthub.nodebuster",
+        "version": "4.2.2",
+        "engine": {
+          "url": "https://repo1.maven.org/maven2/org/godotengine/godot/4.2.2.stable/godot-4.2.2.stable.aar",
+          "files": {
+            "jni/arm64-v8a/libgodot_android.so": "2a0763c8e3ff13f879c49513dcb9409d0ec06ed6dbeb575478841958d6196da8",
+            "jni/arm64-v8a/libc++_shared.so": "41447603146d9d2c88b70a053eca4f47a48d8018c1256ed5ac294ccd13e81396"
+          }
+        },
+        "pack": "Nodebuster.pck",
+        "saves": "PortHub/Nodebuster/Saves",
+        "needsSteam": true
+      },
+      "settings": {
+        "version": 1,
+        "options": [
+          {
+            "id": "resolution",
+            "tab": "graphics",
+            "name": "Resolution",
+            "default": "game",
+            "choices": [
+              {
+                "value": "game",
+                "label": "Game default"
+              },
+              {
+                "value": "720",
+                "label": "720p (faster)",
+                "runner": {
+                  "height": 720
+                }
+              },
+              {
+                "value": "900",
+                "label": "900p",
+                "runner": {
+                  "height": 900
+                }
+              }
+            ]
+          },
+          {
+            "id": "fps",
+            "tab": "graphics",
+            "name": "Frame rate limit",
+            "default": "game",
+            "choices": [
+              {
+                "value": "game",
+                "label": "Game default"
+              },
+              {
+                "value": "30",
+                "label": "30 FPS (saves battery)",
+                "runner": {
+                  "fps": 30
+                }
+              },
+              {
+                "value": "60",
+                "label": "60 FPS",
+                "runner": {
+                  "fps": 60
+                }
+              }
+            ]
+          }
+        ]
+      },
+      "notes": "Runs your own Steam copy on Godot's Android player. The game only starts once Steam confirms that you have it: PortHub asks when you press Play, and the answer holds for 30 days offline. Played by touch or with a mouse. No Steam achievements. Saves are in PortHub/Nodebuster/Saves; Steam Cloud saves can be brought in. arm64.",
+      "saves": {
+        "cloud": "%WinAppDataRoaming%Nodebuster/",
+        "target": "PortHub/Nodebuster/Saves",
+        "exclude": [
+          "logs/",
+          "shader_cache/",
+          "vulkan/"
+        ]
+      }
     },
     {
       "id": "callofrecomp",
@@ -2771,6 +3683,7 @@
     },
     {
       "id": "revc-android-evolved",
+      "androidApp": "com.rockstargames.gtavc",
       "catalogId": "revc-android-evolved",
       "name": "Grand Theft Auto: Vice City (reVC Android Evolved)",
       "game": "Grand Theft Auto: Vice City",
@@ -2997,6 +3910,7 @@
     },
     {
       "id": "pvz-portable",
+      "androidApp": "com.ea.game.pvzfree_row",
       "verified": true,
       "catalogId": "pvz-portable",
       "name": "Plants vs. Zombies (PvZ Portable)",
@@ -3488,6 +4402,7 @@
     },
     {
       "id": "rsdkv5-sonic-mania",
+      "androidApp": "com.netflix.NGP.SonicMania",
       "catalogId": "sonic-mania-decompilation-android",
       "name": "Sonic Mania (RSDKv5 Decompilation)",
       "steamAppIds": [
@@ -3847,6 +4762,7 @@
       "steamAppIds": [
         504230
       ],
+      "dotNetRunner": true,
       "steam": {
         "os": "linux",
         "branches": [
@@ -4076,6 +4992,8 @@
     },
     {
       "id": "boneraiser-minions-butterscotch",
+      "tested": { "data.win": ["sha1:b3ec1d719f9382e1c1b276247abb9c1a27794163", "sha1:60b0bfd371cd384d70fb150744758a2fe6e86b15"] },
+      "gameMakerRunner": true,
       "verified": true,
       "name": "Boneraiser Minions (Butterscotch)",
       "game": "Boneraiser Minions",
@@ -4105,8 +5023,7 @@
           "*.ttf"
         ],
         "requiredFiles": [
-          "data.win",
-          "audiogroup1.dat"
+          "data.win"
         ]
       },
       "launch": {
@@ -4133,6 +5050,8 @@
     },
     {
       "id": "va-11-hall-a-butterscotch",
+      "tested": { "data.win": ["sha1:e1b44f8ad022b8800198ae5d6b21aab68bd4569e"] },
+      "gameMakerRunner": true,
       "verified": true,
       "name": "VA-11 HALL-A (Butterscotch)",
       "game": "VA-11 Hall-A: Cyberpunk Bartender Action",
@@ -4189,7 +5108,117 @@
       "notes": "Runs natively on PortHub's build of Butterscotch, an open-source GameMaker runner. Allow All files access on first launch. Played with the mouse: the stick or d-pad moves the cursor, A clicks and B right-clicks. Touch works too: press a moment to click. Saves stay on the device in PortHub/VA-11 HALL-A/Saves. No Steam achievements. arm64."
     },
     {
+      "id": "undertale-butterscotch",
+      "verified": true,
+      "tested": {
+        "data.win": [
+          "sha1:cb394cdd8a663bd0e39a5cf1f1607c3d12da4b58"
+        ]
+      },
+      "gameMakerRunner": true,
+      "name": "Undertale (Butterscotch)",
+      "game": "Undertale",
+      "steamAppIds": [
+        391540
+      ],
+      "apk": {
+        "repo": "PepePondo/Butterscotch",
+        "tag": "latest",
+        "assetPattern": "^butterscotch-porthub\\.apk$",
+        "packageName": "net.perfectdreams.butterscotch.porthub"
+      },
+      "steam": {
+        "os": "windows",
+        "branches": [
+          "public"
+        ]
+      },
+      "data": {
+        "mode": "shared",
+        "target": "PortHub/Undertale",
+        "include": [
+          "data.win",
+          "*.ogg",
+          "options.ini"
+        ],
+        "requiredFiles": [
+          "data.win"
+        ]
+      },
+      "launch": {
+        "activity": "net.perfectdreams.butterscotch.android.PortHubLaunchActivity",
+        "gamePath": "PortHub/Undertale",
+        "title": "Undertale",
+        "layout": [{"type": "Joystick", "positionX": 0.105, "positionY": 0.72, "scale": 0.34, "up": {"type": "Keyboard", "vk": 38}, "down": {"type": "Keyboard", "vk": 40}, "left": {"type": "Keyboard", "vk": 37}, "right": {"type": "Keyboard", "vk": 39}}, {"type": "Key", "positionX": 0.94, "positionY": 0.5, "scale": 0.16, "binding": {"type": "Keyboard", "vk": 90}}, {"type": "Key", "positionX": 0.94, "positionY": 0.69, "scale": 0.16, "binding": {"type": "Keyboard", "vk": 88}}, {"type": "Key", "positionX": 0.94, "positionY": 0.88, "scale": 0.16, "binding": {"type": "Keyboard", "vk": 67}}, {"type": "Menu", "positionX": 0.95625, "positionY": 0.0625, "scale": 0.106}, {"type": "FastForward", "positionX": 0.9, "positionY": 0.0625, "scale": 0.107, "speed": 2.0, "toggle": true}]
+      },
+      "saves": {
+        "cloud": "",
+        "target": "PortHub/Undertale/Saves"
+      },
+      "experimental": true,
+      "notes": "Runs natively on PortHub's build of Butterscotch, an open-source GameMaker runner. Allow All files access on first launch. Plays with a controller, a keyboard, or the on-screen stick and buttons. Saves are in PortHub/Undertale/Saves. No Steam achievements. arm64."
+    },
+    {
+      "id": "deltarune-butterscotch",
+      "verified": true,
+      "tested": {
+        "data.win": [
+          "sha1:51f4f95c2fca0336627a60cbf64a5567dd9f2b48"
+        ],
+        "chapter1_windows/data.win": [
+          "sha1:8b3d4ed379e112204d284436e588037ba05cb3d1"
+        ]
+      },
+      "gameMakerRunner": true,
+      "name": "DELTARUNE (Butterscotch)",
+      "game": "DELTARUNE",
+      "steamAppIds": [
+        1671210
+      ],
+      "apk": {
+        "repo": "PepePondo/Butterscotch",
+        "tag": "latest",
+        "assetPattern": "^butterscotch-porthub\\.apk$",
+        "packageName": "net.perfectdreams.butterscotch.porthub"
+      },
+      "steam": {
+        "os": "windows",
+        "branches": [
+          "public"
+        ]
+      },
+      "data": {
+        "mode": "shared",
+        "target": "PortHub/DELTARUNE",
+        "include": [
+          "**"
+        ],
+        "exclude": [
+          "**/*.exe",
+          "*.exe",
+          "**/*.dll",
+          "*.dll"
+        ],
+        "requiredFiles": [
+          "data.win"
+        ]
+      },
+      "launch": {
+        "activity": "net.perfectdreams.butterscotch.android.PortHubLaunchActivity",
+        "gamePath": "PortHub/DELTARUNE",
+        "title": "DELTARUNE",
+        "layout": [{"type": "Joystick", "positionX": 0.105, "positionY": 0.72, "scale": 0.34, "up": {"type": "Keyboard", "vk": 38}, "down": {"type": "Keyboard", "vk": 40}, "left": {"type": "Keyboard", "vk": 37}, "right": {"type": "Keyboard", "vk": 39}}, {"type": "Key", "positionX": 0.94, "positionY": 0.5, "scale": 0.16, "binding": {"type": "Keyboard", "vk": 90}}, {"type": "Key", "positionX": 0.94, "positionY": 0.69, "scale": 0.16, "binding": {"type": "Keyboard", "vk": 88}}, {"type": "Key", "positionX": 0.94, "positionY": 0.88, "scale": 0.16, "binding": {"type": "Keyboard", "vk": 67}}, {"type": "Menu", "positionX": 0.95625, "positionY": 0.0625, "scale": 0.106}, {"type": "FastForward", "positionX": 0.9, "positionY": 0.0625, "scale": 0.107, "speed": 2.0, "toggle": true}]
+      },
+      "saves": {
+        "cloud": "%WinAppDataLocal%DELTARUNE/",
+        "target": "PortHub/DELTARUNE/Saves"
+      },
+      "experimental": true,
+      "notes": "Runs natively on PortHub's build of Butterscotch, an open-source GameMaker runner. Allow All files access on first launch. Plays with a controller, a keyboard, or the on-screen stick and buttons. Saves are in PortHub/DELTARUNE/Saves; Steam Cloud saves can be brought in. No Steam achievements. arm64."
+    },
+    {
       "id": "axiom-verge-ral",
+      "tested": { "AxiomVerge.exe": ["sha1:22df8fb749d6dd5ff815c5ac59079dfbe7e2d07f"] },
       "verified": true,
       "name": "Axiom Verge (Rotating Art Launcher)",
       "game": "Axiom Verge",
@@ -4202,6 +5231,7 @@
         "assetPattern": "^rotating-art-launcher-porthub\\.apk$",
         "packageName": "com.app.ralaunch.porthub"
       },
+      "dotNetRunner": true,
       "steam": {
         "os": "windows",
         "branches": [
@@ -4215,8 +5245,7 @@
           "**"
         ],
         "requiredFiles": [
-          "AxiomVerge.exe",
-          "FNA.dll"
+          "AxiomVerge.exe"
         ],
         "zipAs": "Axiom Verge.zip"
       },
@@ -4233,6 +5262,7 @@
     },
     {
       "id": "cobalt-core-ral",
+      "tested": { "CobaltCore.exe": ["sha1:6f2d5a725cb30ea128f8571143d6c82f61be9338"] },
       "verified": true,
       "name": "Cobalt Core (Rotating Art Launcher)",
       "game": "Cobalt Core",
@@ -4245,6 +5275,7 @@
         "assetPattern": "^rotating-art-launcher-porthub\\.apk$",
         "packageName": "com.app.ralaunch.porthub"
       },
+      "dotNetRunner": true,
       "steam": {
         "os": "windows",
         "branches": [
@@ -4274,6 +5305,11 @@
         "gamePath": "PortHub/Cobalt Core/Cobalt Core.zip"
       },
       "experimental": true,
+      "config": {
+        "files": [
+          "PortHub/Cobalt Core/Saves/Settings.json"
+        ]
+      },
       "notes": "Runs on PortHub's build of Rotating Art Launcher, on its .NET. Allow All files access when asked. The first launch downloads the FMOD sound engine (about 2 MB). Saves are in PortHub/Cobalt Core/Saves; Steam Cloud saves can be brought in. No Steam achievements or leaderboards. Installs alongside the original app. arm64."
     },
     {
@@ -4422,6 +5458,8 @@
     },
     {
       "id": "etg-unity",
+      "androidApp": "com.devolverdigital.enterthegungeon",
+      "tested": { "EtG_Data/Managed/Assembly-CSharp.dll": ["sha1:94793ff927961a4b3f0aca1b23608607c589cfa1"] },
       "verified": true, "verifiedStores": ["STEAM", "GOG"],
       "name": "Enter the Gungeon (PortHub Unity runner)",
       "game": "Enter the Gungeon",
@@ -4464,8 +5502,47 @@
           "version": "2017.4.27f1",
           "url": "https://download.unity3d.com/download_unity/0c4b856e4c6e/MacEditorTargetInstaller/UnitySetup-Android-Support-for-Editor-2017.4.27f1.pkg",
           "sha256": "d3c26cf79414efe0d577b04d26d0940630f4f1a1b77630d8ed5566612c14af00",
-          "size": 375572504
+          "size": 375572504,
+          "alsoKeep": [
+            "Variations/il2cpp/Release/Libs/arm64-v8a/libmain.so",
+            "Variations/il2cpp/Release/Libs/arm64-v8a/libunity.so",
+            "Variations/il2cpp/Release/Classes/classes.jar"
+          ]
         },
+        "others": [
+          {
+            "id": "arm64",
+            "name": "Unity 2017.4.27f1, 64-bit",
+            "verified": true,
+            "experimental": false,
+            "classLibs": {
+              "version": "2021.3.20f1",
+              "url": "https://download.unity3d.com/download_unity/577897200b8b/LinuxEditorInstaller/Unity.tar.xz",
+              "folder": "Editor/Data/MonoBleedingEdge/lib/mono/unityjit-linux/",
+              "digest": "685d4b3a974876c7ba5141c81abecf4252937820591de5ade8f215b8ab052013",
+              "download": 258146304
+            },
+            "player": {
+              "version": "2017.4.27f1",
+              "url": "https://download.unity3d.com/download_unity/0c4b856e4c6e/MacEditorTargetInstaller/UnitySetup-Android-Support-for-Editor-2017.4.27f1.pkg",
+              "sha256": "d3c26cf79414efe0d577b04d26d0940630f4f1a1b77630d8ed5566612c14af00",
+              "size": 375572504,
+              "libs": [
+                "Variations/il2cpp/Release/Libs/arm64-v8a/libmain.so",
+                "Variations/il2cpp/Release/Libs/arm64-v8a/libunity.so"
+              ],
+              "classes": "Variations/il2cpp/Release/Classes/classes.jar",
+              "abi": "arm64-v8a",
+              "mono64": true,
+              "alsoKeep": [
+                "Variations/mono/Release/Libs/armeabi-v7a/libmain.so",
+                "Variations/mono/Release/MonoLibs/armeabi-v7a/libmono.so",
+                "Variations/mono/Release/Libs/armeabi-v7a/libunity.so",
+                "Variations/mono/Release/Classes/classes.jar"
+              ]
+            }
+          }
+        ],
         "dataDir": "EtG_Data",
         "packageName": "dev.porthub.unity.etg",
         "stubLibs": [
@@ -4574,13 +5651,21 @@
       "apk": { "packageName": "dev.porthub.hades2" },
       "data": { "mode": "shared", "target": "PortHub/Hades II/Game", "move": true, "requiredFiles": ["Hades II.app/Contents/MacOS/Hades II"] },
       "macos": {
+        "packageName": "dev.porthub.hades2",
+        "root": "PortHub/Hades II/Game",
         "exe": "Hades II.app/Contents/MacOS/Hades II",
         "home": "PortHub/Hades II/Home"
+      },
+      "config": {
+        "files": [
+          "PortHub/Hades II/Home/Library/Application Support/Supergiant Games/Hades II/GlobalSettingsmacOS.sjson"
+        ]
       },
       "notes": "Runs the game's own Mac (Apple silicon) version: PortHub downloads about 5.6 GB of it (the 720p assets) and builds a small app that runs it with PortHub's macOS runner, which stands in for macOS's libraries and draws with Vulkan. Needs a Vulkan 1.1 GPU and about 6 GB free. Saves aren't kept between runs yet."
     },
     {
       "id": "megabonk-unity",
+      "tested": { "GameAssembly.dll": ["sha1:c3c799a76fcec592815a6f081daf6540b7d336aa"] },
       "verified": true,
       "name": "Megabonk (PortHub Unity runner)",
       "game": "Megabonk",
@@ -4590,7 +5675,7 @@
       "data": { "mode": "unity" },
       "saves": {
         "cloud": "%WinAppDataLocalLow%Ved/Megabonk/",
-        "target": "PortHub/Megabonk/Saves"
+        "target": "PortHub/Megabonk/Saves", "upload": true
       },
       "unity": {
         "player": {
@@ -4667,9 +5752,45 @@
             "Variations/mono/Release/MonoLibs/armeabi-v7a/libmono-native.so",
             "Variations/mono/Release/MonoLibs/armeabi-v7a/libMonoPosixHelper.so"
           ],
-          "patchLibunity": false
+          "patchLibunity": false,
+          "alsoKeep": [
+            "Variations/il2cpp/Release/Libs/arm64-v8a/libmain.so",
+            "Variations/il2cpp/Release/Libs/arm64-v8a/libunity.so",
+            "Variations/il2cpp/Release/Classes/classes.jar"
+          ]
         },
+        "others": [
+          {
+            "id": "arm64",
+            "name": "Unity 2022.3.4f1, 64-bit",
+            "verified": true,
+            "experimental": false,
+            "player": {
+              "version": "2022.3.4f1",
+              "url": "https://download.unity3d.com/download_unity/35713cd46cd7/MacEditorTargetInstaller/UnitySetup-Android-Support-for-Editor-2022.3.4f1.pkg",
+              "sha256": "831a0d5ffc74dc3d5bd01f155c80f64dbeccbc0d25b3ee2b1ca6bef37f951a44",
+              "size": 657565713,
+              "libs": [
+                "Variations/il2cpp/Release/Libs/arm64-v8a/libmain.so",
+                "Variations/il2cpp/Release/Libs/arm64-v8a/libunity.so"
+              ],
+              "patchLibunity": false,
+              "classes": "Variations/il2cpp/Release/Classes/classes.jar",
+              "abi": "arm64-v8a",
+              "mono64": true,
+              "alsoKeep": [
+                "Variations/mono/Release/Libs/armeabi-v7a/libmain.so",
+                "Variations/mono/Release/Libs/armeabi-v7a/libunity.so",
+                "Variations/mono/Release/MonoLibs/armeabi-v7a/libmonobdwgc-2.0.so",
+                "Variations/mono/Release/MonoLibs/armeabi-v7a/libmono-native.so",
+                "Variations/mono/Release/MonoLibs/armeabi-v7a/libMonoPosixHelper.so",
+                "Variations/mono/Release/Classes/classes.jar"
+              ]
+            }
+          }
+        ],
         "dataDir": "Stacklands_Data",
+        "frameRate": 60,
         "packageName": "dev.porthub.stacklands",
         "stubLibs": [
           "steam_api64",
@@ -4705,6 +5826,7 @@
     },
     {
       "id": "bomb-rush-cyberfunk-unity",
+      "tested": { "Bomb Rush Cyberfunk_Data/Managed/Assembly-CSharp.dll": ["sha1:bf086090490971acb4297a90716b3934ff440222"] },
       "verified": true,
       "name": "Bomb Rush Cyberfunk (PortHub Unity runner)",
       "game": "Bomb Rush Cyberfunk",
@@ -4725,7 +5847,7 @@
       },
       "saves": {
         "cloud": "",
-        "target": "PortHub/Bomb Rush Cyberfunk/Saves/SaveData"
+        "target": "PortHub/Bomb Rush Cyberfunk/Saves/SaveData", "gog": "%WinAppDataLocalLow%Team Reptile/Bomb Rush Cyberfunk/SaveData/"
       },
       "unity": {
         "player": {
@@ -4740,8 +5862,42 @@
             "Variations/mono/Release/MonoLibs/armeabi-v7a/libmono-native.so",
             "Variations/mono/Release/MonoLibs/armeabi-v7a/libMonoPosixHelper.so"
           ],
-          "patchLibunity": false
+          "patchLibunity": false,
+          "alsoKeep": [
+            "Variations/il2cpp/Release/Libs/arm64-v8a/libmain.so",
+            "Variations/il2cpp/Release/Libs/arm64-v8a/libunity.so",
+            "Variations/il2cpp/Release/Classes/classes.jar"
+          ]
         },
+        "others": [
+          {
+            "id": "arm64",
+            "name": "Unity 2021.3.20f1, 64-bit",
+            "experimental": false,
+            "player": {
+              "version": "2021.3.20f1",
+              "url": "https://download.unity3d.com/download_unity/577897200b8b/MacEditorTargetInstaller/UnitySetup-Android-Support-for-Editor-2021.3.20f1.pkg",
+              "sha256": "94c3f265c8ce1f19ea03b96c01ea81a56b40836cda27ad40ee833fda868324b5",
+              "size": 553932824,
+              "libs": [
+                "Variations/il2cpp/Release/Libs/arm64-v8a/libmain.so",
+                "Variations/il2cpp/Release/Libs/arm64-v8a/libunity.so"
+              ],
+              "patchLibunity": false,
+              "classes": "Variations/il2cpp/Release/Classes/classes.jar",
+              "abi": "arm64-v8a",
+              "mono64": true,
+              "alsoKeep": [
+                "Variations/mono/Release/Libs/armeabi-v7a/libmain.so",
+                "Variations/mono/Release/Libs/armeabi-v7a/libunity.so",
+                "Variations/mono/Release/MonoLibs/armeabi-v7a/libmonobdwgc-2.0.so",
+                "Variations/mono/Release/MonoLibs/armeabi-v7a/libmono-native.so",
+                "Variations/mono/Release/MonoLibs/armeabi-v7a/libMonoPosixHelper.so",
+                "Variations/mono/Release/Classes/classes.jar"
+              ]
+            }
+          }
+        ],
         "dataDir": "Bomb Rush Cyberfunk_Data",
         "packageName": "dev.porthub.bombrush",
         "stubLibs": [
@@ -4774,13 +5930,15 @@
           "gfx-enable-gfx-jobs",
           "gfx-enable-native-gfx-jobs"
         ],
-        "unityArgs": "-force-gles30"
+        "unityArgs": "-force-gles30",
+        "frameRate": 60
       },
       "experimental": true,
       "notes": "Runs the Windows version on Unity's own Android player, with its Direct3D 11 shaders converted to OpenGL ES 3 and PortHub's patches. PortHub builds the game's app on this device: the first time it downloads Unity's Android player (about 530 MB) and reads part of Unity's Linux Editor download for Mono's libraries (about 250 MB). It copies the game's bundles (1.6 GB) to Internal storage/PortHub/Bomb Rush Cyberfunk and converts their shaders, which takes a while the first time. Allow storage access when the game asks. Steam is switched off: no achievements; the cloud button copies your Steam Cloud saves to the device (download only)."
     },
     {
       "id": "darkwood-unity",
+      "tested": { "Darkwood_Data/Managed/Assembly-CSharp.dll": ["sha1:8f620559c264ac204810770463a8ca62624dd270"] },
       "verified": true,
       "name": "Darkwood (PortHub Unity runner)",
       "game": "Darkwood",
@@ -4820,7 +5978,7 @@
       },
       "saves": {
         "cloud": "%WinAppDataLocalLow%Acid Wizard Studio/Darkwood/",
-        "target": "PortHub/Darkwood/Saves",
+        "target": "PortHub/Darkwood/Saves", "gogUpload": true,
         "exclude": [
           "Unity/",
           "Player.log",
@@ -4841,8 +5999,43 @@
             "Variations/mono/Release/MonoLibs/armeabi-v7a/libmono-native.so",
             "Variations/mono/Release/MonoLibs/armeabi-v7a/libMonoPosixHelper.so"
           ],
-          "patchLibunity": false
+          "patchLibunity": false,
+          "alsoKeep": [
+            "Variations/il2cpp/Release/Libs/arm64-v8a/libmain.so",
+            "Variations/il2cpp/Release/Libs/arm64-v8a/libunity.so",
+            "Variations/il2cpp/Release/Classes/classes.jar"
+          ]
         },
+        "others": [
+          {
+            "id": "arm64",
+            "name": "Unity 2021.3.30f1, 64-bit",
+            "experimental": false,
+            "verified": true,
+            "player": {
+              "version": "2021.3.30f1",
+              "url": "https://download.unity3d.com/download_unity/b4360d7cdac4/MacEditorTargetInstaller/UnitySetup-Android-Support-for-Editor-2021.3.30f1.pkg",
+              "sha256": "57fae6037195e8d245db273bcefcde362a944c434913c6f17d3ecf799b75e7aa",
+              "size": 554211350,
+              "libs": [
+                "Variations/il2cpp/Release/Libs/arm64-v8a/libmain.so",
+                "Variations/il2cpp/Release/Libs/arm64-v8a/libunity.so"
+              ],
+              "patchLibunity": false,
+              "classes": "Variations/il2cpp/Release/Classes/classes.jar",
+              "abi": "arm64-v8a",
+              "mono64": true,
+              "alsoKeep": [
+                "Variations/mono/Release/Libs/armeabi-v7a/libmain.so",
+                "Variations/mono/Release/Libs/armeabi-v7a/libunity.so",
+                "Variations/mono/Release/MonoLibs/armeabi-v7a/libmonobdwgc-2.0.so",
+                "Variations/mono/Release/MonoLibs/armeabi-v7a/libmono-native.so",
+                "Variations/mono/Release/MonoLibs/armeabi-v7a/libMonoPosixHelper.so",
+                "Variations/mono/Release/Classes/classes.jar"
+              ]
+            }
+          }
+        ],
         "dataDir": "Darkwood_Data",
         "packageName": "dev.porthub.darkwood",
         "stubLibs": [
@@ -4892,7 +6085,7 @@
       },
       "saves": {
         "cloud": "",
-        "target": "PortHub/Ori and the Blind Forest Definitive Edition/Saves/Ori and the Blind Forest DE"
+        "target": "PortHub/Ori and the Blind Forest Definitive Edition/Saves/Ori and the Blind Forest DE", "gog": "%WinAppDataLocal%Ori and the Blind Forest DE/"
       },
       "unity": {
         "player": {
@@ -4939,6 +6132,7 @@
     },
     {
       "id": "ff9recomp",
+      "androidApp": "com.square_enix.FFIXww.android_googleplay",
       "name": "Final Fantasy IX (FF9Recomp)",
       "game": "Final Fantasy IX",
       "steamAppIds": [
@@ -4962,6 +6156,7 @@
     },
     {
       "id": "ff8recomp",
+      "androidApp": "com.square_enix.android_googleplay.FFVIII",
       "name": "Final Fantasy VIII (FF8Recomp)",
       "game": "Final Fantasy VIII",
       "aliases": [
@@ -5016,6 +6211,7 @@
           "ACBSP.exe"
         ]
       },
+      "unavailable": "This port's page was removed from GitHub, so it can't be downloaded any more.",
       "experimental": true,
       "notes": "Needs the Steam build whose ACBSP.exe matches the README's hash. About 6.5 GB. Android 10+, Vulkan 1.1.",
       "portSteps": [
@@ -5202,6 +6398,186 @@
       ]
     },
     {
+      "id": "slime-rancher-unity",
+      "androidApp": "com.playdigious.slimerancher",
+      "tested": { "SlimeRancher_Data/Managed/Assembly-CSharp.dll": ["sha1:57f14be75c690498eaf801230d0aad331cbdeb9f"] },
+      "verified": true,
+      "name": "Slime Rancher (PortHub Unity runner)",
+      "game": "Slime Rancher",
+      "steamAppIds": [
+        433340
+      ],
+      "settings": {
+        "version": 1,
+        "options": [
+          {
+            "id": "resolution",
+            "tab": "graphics",
+            "name": "Resolution",
+            "default": "game",
+            "choices": [
+              {
+                "value": "game",
+                "label": "Game default"
+              },
+              {
+                "value": "720",
+                "label": "720p (faster)",
+                "runner": {
+                  "height": 720
+                }
+              },
+              {
+                "value": "900",
+                "label": "900p",
+                "runner": {
+                  "height": 900
+                }
+              }
+            ]
+          },
+          {
+            "id": "fps",
+            "tab": "graphics",
+            "name": "Frame rate limit",
+            "default": "game",
+            "choices": [
+              {
+                "value": "game",
+                "label": "Game default"
+              },
+              {
+                "value": "30",
+                "label": "30 FPS (saves battery)",
+                "runner": {
+                  "fps": 30
+                }
+              },
+              {
+                "value": "60",
+                "label": "60 FPS",
+                "runner": {
+                  "fps": 60
+                }
+              }
+            ]
+          }
+        ]
+      },
+      "steam": {
+        "os": "windows",
+        "branches": [
+          "public"
+        ]
+      },
+      "apk": {
+        "packageName": "dev.porthub.slimerancher"
+      },
+      "data": {
+        "mode": "unity"
+      },
+      "saves": {
+        "cloud": "%WinAppDataLocalLow%Monomi Park/Slime Rancher/",
+        "target": "PortHub/Slime Rancher/Saves",
+        "exclude": [
+          "Unity/",
+          "Player.log",
+          "Player-prev.log",
+          "output_log.txt"
+        ]
+      },
+      "unity": {
+        "player": {
+          "version": "2019.4.29f1",
+          "url": "https://download.unity3d.com/download_unity/0eeae20b1d82/MacEditorTargetInstaller/UnitySetup-Android-Support-for-Editor-2019.4.29f1.pkg",
+          "sha256": "0e6e3ca61244e145bea796f678cba1c628a48563f24615c888a513bd64e9e0ac",
+          "size": 334817284,
+          "libs": [
+            "Variations/mono/Release/Libs/armeabi-v7a/libmain.so",
+            "Variations/mono/Release/Libs/armeabi-v7a/libunity.so",
+            "Variations/mono/Release/MonoLibs/armeabi-v7a/libmonobdwgc-2.0.so",
+            "Variations/mono/Release/MonoLibs/armeabi-v7a/libMonoPosixHelper.so"
+          ],
+          "patchLibunity": false,
+          "alsoKeep": [
+            "Variations/il2cpp/Release/Libs/arm64-v8a/libmain.so",
+            "Variations/il2cpp/Release/Libs/arm64-v8a/libunity.so",
+            "Variations/il2cpp/Release/Classes/classes.jar"
+          ]
+        },
+        "others": [
+          {
+            "id": "arm64",
+            "name": "Unity 2019.4.29f1, 64-bit",
+            "verified": true,
+            "experimental": false,
+            "classLibs": {
+              "version": "2021.3.20f1",
+              "url": "https://download.unity3d.com/download_unity/577897200b8b/LinuxEditorInstaller/Unity.tar.xz",
+              "folder": "Editor/Data/MonoBleedingEdge/lib/mono/unityjit-linux/",
+              "digest": "685d4b3a974876c7ba5141c81abecf4252937820591de5ade8f215b8ab052013",
+              "download": 258146304
+            },
+            "player": {
+              "version": "2019.4.29f1",
+              "url": "https://download.unity3d.com/download_unity/0eeae20b1d82/MacEditorTargetInstaller/UnitySetup-Android-Support-for-Editor-2019.4.29f1.pkg",
+              "sha256": "0e6e3ca61244e145bea796f678cba1c628a48563f24615c888a513bd64e9e0ac",
+              "size": 334817284,
+              "libs": [
+                "Variations/il2cpp/Release/Libs/arm64-v8a/libmain.so",
+                "Variations/il2cpp/Release/Libs/arm64-v8a/libunity.so"
+              ],
+              "patchLibunity": false,
+              "classes": "Variations/il2cpp/Release/Classes/classes.jar",
+              "abi": "arm64-v8a",
+              "mono64": true,
+              "alsoKeep": [
+                "Variations/mono/Release/Libs/armeabi-v7a/libmain.so",
+                "Variations/mono/Release/Libs/armeabi-v7a/libunity.so",
+                "Variations/mono/Release/MonoLibs/armeabi-v7a/libmonobdwgc-2.0.so",
+                "Variations/mono/Release/MonoLibs/armeabi-v7a/libMonoPosixHelper.so",
+                "Variations/mono/Release/Classes/classes.jar"
+              ]
+            }
+          }
+        ],
+        "dataDir": "SlimeRancher_Data",
+        "packageName": "dev.porthub.slimerancher",
+        "stubLibs": [
+          "steam_api64",
+          "rail_api",
+          "discord-rpc",
+          "InControlNative",
+          "XInputInterface64",
+          "XGamingRuntimeThunks",
+          "Microsoft_Xbox_Services_141_GDK_C_Thunks",
+          "user32",
+          "kernel32"
+        ],
+        "settings": [
+          "BuildSettings.m_GraphicsAPIs=11"
+        ],
+        "classLibs": {
+          "version": "2019.4.29f1",
+          "url": "https://download.unity3d.com/download_unity/0eeae20b1d82/LinuxEditorInstaller/Unity.tar.xz",
+          "folder": "Editor/Data/MonoBleedingEdge/lib/mono/unityjit/",
+          "digest": "cedf475588b405f55cc35c73cbf59bff2920119991c8e33988eeea71c520e75b",
+          "download": 50331648
+        },
+        "gles3": [
+          "Resources/unity_builtin_extra",
+          "globalgamemanagers.assets",
+          "resources.assets",
+          "sharedassets*.assets"
+        ],
+        "gles3Bundles": true,
+        "unityArgs": "-force-gles30",
+        "frameRate": 60
+      },
+      "experimental": true,
+      "notes": "Runs the Windows version on Unity's own Android player, with its Direct3D 11 shaders converted to OpenGL ES 3 and PortHub's patches. The game's developer also sells its own Android version; this route is for the copy you own on Steam. PortHub builds the game's app on this device: the first time it downloads Unity's Android player (about 335 MB) and reads the start of Unity's Linux Editor download for Mono's libraries (about 50 MB). Allow storage access when the game asks. Play with a controller: there are no touch controls in the ranch yet. Steam is switched off: no achievements; the cloud button copies your Steam Cloud saves to the device (download only). The game's crash reports to its developer are switched off."
+    },
+    {
       "id": "risk-of-rain-2-unity",
       "verified": true,
       "name": "Risk of Rain 2 (PortHub Unity runner)",
@@ -5238,8 +6614,43 @@
             "Variations/mono/Release/MonoLibs/armeabi-v7a/libmono-native.so",
             "Variations/mono/Release/MonoLibs/armeabi-v7a/libMonoPosixHelper.so"
           ],
-          "patchLibunity": false
+          "patchLibunity": false,
+          "alsoKeep": [
+            "Variations/il2cpp/Release/Libs/arm64-v8a/libmain.so",
+            "Variations/il2cpp/Release/Libs/arm64-v8a/libunity.so",
+            "Variations/il2cpp/Release/Classes/classes.jar"
+          ]
         },
+        "others": [
+          {
+            "id": "arm64",
+            "name": "Unity 2021.3.45f2, 64-bit",
+            "verified": true,
+            "experimental": false,
+            "player": {
+              "version": "2021.3.45f2",
+              "url": "https://download.unity3d.com/download_unity/88f88f591b2e/MacEditorTargetInstaller/UnitySetup-Android-Support-for-Editor-2021.3.45f2.pkg",
+              "sha256": "0e4476332c902ab8800bafbb521f5893ec706daedbb639da07a8fe43e6e9bc49",
+              "size": 586545150,
+              "libs": [
+                "Variations/il2cpp/Release/Libs/arm64-v8a/libmain.so",
+                "Variations/il2cpp/Release/Libs/arm64-v8a/libunity.so"
+              ],
+              "patchLibunity": false,
+              "classes": "Variations/il2cpp/Release/Classes/classes.jar",
+              "abi": "arm64-v8a",
+              "mono64": true,
+              "alsoKeep": [
+                "Variations/mono/Release/Libs/armeabi-v7a/libmain.so",
+                "Variations/mono/Release/Libs/armeabi-v7a/libunity.so",
+                "Variations/mono/Release/MonoLibs/armeabi-v7a/libmonobdwgc-2.0.so",
+                "Variations/mono/Release/MonoLibs/armeabi-v7a/libmono-native.so",
+                "Variations/mono/Release/MonoLibs/armeabi-v7a/libMonoPosixHelper.so",
+                "Variations/mono/Release/Classes/classes.jar"
+              ]
+            }
+          }
+        ],
         "dataDir": "Risk of Rain 2_Data",
         "packageName": "dev.porthub.ror2",
         "stubLibs": [

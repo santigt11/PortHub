@@ -34,7 +34,7 @@ done
 $CC -c src/thunks.S -o $OUT/thunks.o
 $CC -O2 -g -fPIC -I"$GLUE" -c "$GLUE/android_native_app_glue.c" -o $OUT/glue.o
 $CC $CF -I"$GLUE" -c src/host.c -o $OUT/host.o
-$CXX -shared -fuse-ld=lld -Wl,-soname,libporthub_macos.so -Wl,-u,ANativeActivity_onCreate -o $OUT/libporthub_macos.debug.so \
+$CXX -shared -fuse-ld=lld -Wl,--build-id=sha1 -Wl,-soname,libporthub_macos.so -Wl,-u,ANativeActivity_onCreate -o $OUT/libporthub_macos.debug.so \
   $OUT/host.o $OUT/glue.o $OUT/loader.o $OUT/imports.o $OUT/dsys.o $OUT/objc.o $OUT/found.o $OUT/sdl.o $OUT/dylib.o \
   $OUT/coreaudio.o $OUT/mtl.o $OUT/thunks.o $OUT/at_*.o $OUT/air/libair2spv.a $OUT/air/libdxspv.a \
   -landroid -laaudio -lm -ldl -llog -static-libstdc++

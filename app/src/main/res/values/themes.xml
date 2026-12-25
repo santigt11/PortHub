@@ -1,7 +1,7 @@
 <resources>
     <style name="Theme.PortHub" parent="android:Theme.Material.NoActionBar">
-        <item name="android:windowBackground">#FF101418</item>
-        <item name="android:statusBarColor">#FF101418</item>
-        <item name="android:navigationBarColor">#FF101418</item>
+        <item name="android:windowBackground">#FF0C0C10</item>
+        <item name="android:statusBarColor">#FF0C0C10</item>
+        <item name="android:navigationBarColor">#FF0C0C10</item>
     </style>
 </resources>

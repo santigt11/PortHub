@@ -11,7 +11,7 @@ bin=$(ls -d "$ANDROID_NDK"/toolchains/llvm/prebuilt/*/bin)
 jni=../../app/src/main/jniLibs
 at=$ADRENOTOOLS; ns=$at/lib/linkernsbypass
 out=${BUILD:-out}; mkdir -p "$out"
-flags="-O2 -s -Wall -Wextra -Wl,-z,max-page-size=16384"
+flags="-O2 -s -Wall -Wextra -Wl,-z,max-page-size=16384 -Wl,--build-id=sha1"
 
 # AdrenoTools: the loader, linked into the probe and the macOS runner, and its hooks, which must be files of their own.
 cxx="$bin/clang++ --target=aarch64-linux-android26 -std=c++20 -O2 -fPIC -fvisibility=hidden -I$at/include -I$at -I$ns"

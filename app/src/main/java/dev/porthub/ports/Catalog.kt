@@ -1,7 +1,7 @@
 package dev.porthub.ports
 
 import android.content.Context
-import android.util.Log
+import dev.porthub.diagnostics.Log
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -76,7 +76,8 @@ class Catalog(private val context: Context, private val http: OkHttpClient) {
     @Volatile private var index = CatalogIndex(emptyList())
 
     suspend fun load(forceRefresh: Boolean = false) = withContext(Dispatchers.IO) {
-        if (cache.exists()) parse(cache.readText())
+        // A copy cut off while it was written (a flat battery) must not end PortHub at every start: get it again.
+        if (cache.exists()) runCatching { parse(cache.readText()) }.onFailure { Log.w("Catalog", "the saved list can't be read", it); cache.delete() }
         val stale = !cache.exists() || System.currentTimeMillis() - cache.lastModified() > DAY
         if (forceRefresh || stale) {
             try {
@@ -84,10 +85,14 @@ class Catalog(private val context: Context, private val http: OkHttpClient) {
                     check(r.isSuccessful) { "HTTP ${r.code}" }
                     val body = r.body.string()
                     parse(body)
-                    cache.writeText(body)
+                    val part = File(cache.path + ".part")
+                    part.outputStream().use { it.write(body.toByteArray()); it.fd.sync() }
+                    check(part.renameTo(cache)) { "couldn't save the list" }
                 }
             } catch (t: Throwable) {
                 Log.w("Catalog", "refresh failed", t)
+                // Offline since it was installed: the ports PortHub brings itself can still be browsed.
+                if (_ports.value.isEmpty()) parse("{}")
             }
         }
     }
@@ -130,7 +135,7 @@ class Catalog(private val context: Context, private val http: OkHttpClient) {
          * Repositories (lowercase) PortHub doesn't offer, even when OpenPortsGames lists them. SlayTheAmethyst downloads
          * the paid game for people who don't own it and reports device data with no way to turn it off.
          */
-        private val UNLISTED = setOf("modinmobilests/slaytheamethystmodded")
+        private val UNLISTED = setOf("modinmobilests/slaytheamethystmodded", "officialmelon/buckshot-roulette-mobile")
 
         internal fun withoutUnlisted(ports: List<CatalogPort>) = ports.filter { it.githubRepo?.lowercase() !in UNLISTED }
 
@@ -153,27 +158,42 @@ class Catalog(private val context: Context, private val http: OkHttpClient) {
             return short.length >= 4 && long.startsWith(short) && long.removePrefix(short) in EDITION_SUFFIXES
         }
 
-        fun normalize(name: String): String {
+        private val normalized = java.util.concurrent.ConcurrentHashMap<String, String>()
+
+        /** Kept once worked out: every list of games compares the same few thousand titles again and again. */
+        fun normalize(name: String): String = normalized.getOrPut(name) { work(name) }
+
+        private val MARKS = Regex("[™®©]")
+        private val FILLER = Regex("""\b(the|edition|classic|remastered|definitive|enhanced)\b""")
+        private val BETWEEN = Regex("[^a-z0-9]+")
+
+        private fun work(name: String): String {
             val words = name.lowercase()
-                .replace(Regex("[™®©]"), "")
-                .replace(Regex("""\b(the|edition|classic|remastered|definitive|enhanced)\b"""), " ")
-                .split(Regex("[^a-z0-9]+"))
+                .replace(MARKS, "")
+                .replace(FILLER, " ")
+                .split(BETWEEN)
                 .filter { it.isNotEmpty() }
                 .map { ROMAN[it] ?: it }
             return words.joinToString("")
         }
+
+        /** The keys besides [key] itself that [sameKey] takes for the same game. */
+        internal fun editionKeys(key: String): List<String> =
+            (if (key.length >= 4) EDITION_SUFFIXES.map { key + it } else emptyList()) +
+                EDITION_SUFFIXES.filter { key.endsWith(it) && key.length - it.length >= 4 }.map { key.removeSuffix(it) }
     }
 }
 
 /** Looks up catalog ports by their original game's title (no Android dependencies, so it's unit-testable). */
 class CatalogIndex(val ports: List<CatalogPort>) {
     private val byGame = ports.groupBy { Catalog.normalize(it.game) }
+    private val order = byGame.keys.withIndex().associate { (i, k) -> k to i }
 
     fun matchesFor(storeName: String): List<CatalogPort> {
         val key = Catalog.normalize(storeName)
         byGame[key]?.let { return it }
         // "Morrowind Game of the Year Edition" vs "Morrowind": allow a prefix match only when the
         // leftover is an edition label, so "Forza Horizon 4" doesn't match "Forza Horizon".
-        return byGame.entries.filter { (k, _) -> Catalog.sameKey(key, k) }.flatMap { it.value }
+        return Catalog.editionKeys(key).filter { it in byGame }.sortedBy { order[it] }.flatMap { byGame.getValue(it) }
     }
 }

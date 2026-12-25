@@ -22,15 +22,22 @@ android {
         applicationId = "dev.porthub"
         minSdk = 26
         targetSdk = 36
-        versionCode = 46
+        versionCode = 47
         testInstrumentationRunner = "dev.porthub.BridgeCheck"
-        versionName = "0.4.2"
+        versionName = "0.5.0"
+        // Where reports go that players choose to send (docs/report-gateway.md). Empty, as in every normal build: PortHub offers no sending.
+        buildConfigField("String", "REPORTS_URL", "\"${project.findProperty("porthub.reportsUrl") ?: ""}\"")
+        // The Ko-fi page (docs/supporter-preview.md). Empty: PortHub doesn't show one yet.
+        buildConfigField("String", "SUPPORT_URL", "\"${project.findProperty("porthub.supportUrl") ?: ""}\"")
         // x86_64 is only for the emulator; -Pporthub.deviceOnly=true leaves it out (a smaller APK for phones).
         ndk {
             abiFilters += if (project.findProperty("porthub.deviceOnly") == "true") listOf("arm64-v8a")
             else listOf("arm64-v8a", "x86_64")
         }
     }
+
+    // The screenshot helpers in androidTest aren't part of the app.
+    lint { ignoreTestSources = true }
 
     buildTypes {
         release {
@@ -44,7 +51,7 @@ android {
     }
     kotlin { compilerOptions { jvmTarget.set(org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_17) } }
     buildFeatures { compose = true; buildConfig = true }
-    sourceSets.getByName("test").java.srcDir("../tools/hades-runner/installer")
+    sourceSets.getByName("test").java.srcDirs("../tools/hades-runner/installer", "../tools/bridge/java")
     // The touch controls are drawn by the same code in PortHub's editor and in the games' apps.
     sourceSets.getByName("main").java.srcDir("../tools/bridge/touch")
     // Supply the generated runner and recipe together, without any Steam game files.
@@ -119,6 +126,16 @@ val itbTemplateAsset = tasks.register<TemplateAsset>("itbTemplateAsset") {
     apkDir.set(project(":itb-template").layout.buildDirectory.dir("outputs/apk/release"))
     assetPath.set("itb/itb-template.apk")
 }
+/** The Godot runner's template (tools/godot-runner/template) as godot/godot-<version>.apk. */
+val godotTemplateAssets = listOf("4.1.1", "4.2.2", "4.4.1", "4.6.3").map { version ->
+    val flavor = "g" + version.replace(".", "")
+    tasks.register<TemplateAsset>("godotTemplateAsset$flavor") {
+        dependsOn(":godot-template:assemble${flavor.replaceFirstChar { it.uppercase() }}Release")
+        apkDir.set(project(":godot-template").layout.buildDirectory.dir("outputs/apk/$flavor/release"))
+        assetPath.set("godot/godot-$version.apk")
+    }
+
+}
 /** Sends DepotDownloader's file writes through dev.porthub.steam.SlowCard, which says why. */
 abstract class PacedWrites : AsmClassVisitorFactory<InstrumentationParameters.None> {
     override fun isInstrumentable(classData: ClassData) = classData.className.removePrefix("in.dragonbra.javasteam.depotdownloader.DepotDownloader\$") in
@@ -187,6 +204,7 @@ androidComponents {
     onVariants { it.instrumentation.transformClassesWith(BufferedManifest::class.java, InstrumentationScope.ALL) {} }
     onVariants { it.instrumentation.transformClassesWith(PacedWrites::class.java, InstrumentationScope.ALL) {} }
     onVariants { variant ->
+        godotTemplateAssets.forEach { variant.sources.assets?.addGeneratedSourceDirectory(it, TemplateAsset::outDir) }
         variant.sources.assets?.addGeneratedSourceDirectory(macosTemplateAsset, TemplateAsset::outDir)
         variant.sources.assets?.addGeneratedSourceDirectory(keepDrivingTemplateAsset, TemplateAsset::outDir)
         variant.sources.assets?.addGeneratedSourceDirectory(itbTemplateAsset, TemplateAsset::outDir)

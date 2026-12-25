@@ -1,5 +1,7 @@
 package dev.porthub.ui
 
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.porthub.PortHubApp
 import dev.porthub.steam.SteamState
@@ -71,8 +73,12 @@ internal fun HubLayout(
     if (menu && !rail) {
         BackHandler(onBack = dismiss)
         Surface(color = MaterialTheme.colorScheme.background) {
-            Box(Modifier.fillMaxSize().safeDrawingPadding().onPreviewKeyEvent(::handleButton), contentAlignment = Alignment.Center) {
-                Surface(shape = RoundedCornerShape(24.dp), modifier = Modifier.border(1.dp, line, RoundedCornerShape(24.dp))) {
+            // Tapping beside the menu closes it; taps on the card itself stay there.
+            Box(
+                Modifier.fillMaxSize().pointerInput(dismiss) { detectTapGestures { dismiss() } }.safeDrawingPadding().onPreviewKeyEvent(::handleButton),
+                contentAlignment = Alignment.Center,
+            ) {
+                Surface(shape = RoundedCornerShape(24.dp), modifier = Modifier.pointerInput(Unit) { detectTapGestures {} }.border(1.dp, line, RoundedCornerShape(24.dp))) {
                     Navigation(active, busy, focus, navigate, Modifier.width(284.dp))
                 }
             }
@@ -98,14 +104,18 @@ internal fun HubLayout(
 private fun Navigation(active: String, busy: Int, focus: FocusRequester, navigate: (String) -> Unit, modifier: Modifier) {
     val context = LocalContext.current
     val disk = remember { context.filesDir }
-    val free = remember { disk.usableSpace }
+    // Downloads and builds change it by gigabytes while this is on screen.
+    val free by androidx.compose.runtime.produceState(remember { disk.usableSpace }) { while (true) { kotlinx.coroutines.delay(5_000); value = disk.usableSpace } }
     val colors = MaterialTheme.colorScheme
     val compact = androidx.compose.ui.platform.LocalConfiguration.current.screenHeightDp < 540
     Column(modifier.verticalScroll(rememberScrollState()).padding(if (compact) 6.dp else 12.dp)) {
         Row(Modifier.height(if (compact) 38.dp else 58.dp).align(Alignment.CenterHorizontally), verticalAlignment = Alignment.CenterVertically) {
-            Icon(Icons.Outlined.SportsEsports, null, Modifier.size(32.dp), tint = colors.primary)
+            androidx.compose.foundation.Image(androidx.compose.ui.res.painterResource(dev.porthub.R.drawable.porthub_mark), null, Modifier.width(40.dp))
             Spacer(Modifier.width(8.dp))
-            Wordmark(94)
+            Column {
+                Wordmark(94)
+                PreviewMark()
+            }
         }
         navItems.forEach { (label, icon) ->
             val current = active == label
@@ -122,8 +132,16 @@ private fun Navigation(active: String, busy: Int, focus: FocusRequester, navigat
             }
         }
         Spacer(Modifier.weight(1f))
-        Column(Modifier.padding(horizontal = 8.dp, vertical = 10.dp), Arrangement.spacedBy(6.dp)) {
-            Text(android.text.format.Formatter.formatShortFileSize(context, free) + " free", style = MaterialTheme.typography.bodyMedium, color = colors.onSurfaceVariant)
+        // Opens Settings, Storage.
+        Column(
+            Modifier.fillMaxWidth().focusRing(tile, 2.dp).clip(tile).clickable(onClickLabel = "Manage storage") { HubGo.next.value = HubGo.To.STORAGE; navigate("Settings") }.padding(horizontal = 8.dp, vertical = 10.dp),
+            Arrangement.spacedBy(6.dp),
+        ) {
+            val low = free < 3_000_000_000
+            Text(
+                android.text.format.Formatter.formatShortFileSize(context, free) + if (low) " free, make room" else " free",
+                style = MaterialTheme.typography.bodyMedium, color = if (low) colors.tertiary else colors.onSurfaceVariant,
+            )
             val total = remember { disk.totalSpace }
             if (total > 0) ThinBar(1f - free.toFloat() / total, Modifier.height(4.dp))
         }
@@ -134,9 +152,10 @@ private fun Navigation(active: String, busy: Int, focus: FocusRequester, navigat
 internal fun HomeScreen(
     games: List<Shown>, loading: Boolean, rail: Boolean, menu: () -> Unit,
     tasks: Tasks, activity: () -> Unit, open: (String) -> Unit, browse: (Store?) -> Unit, installed: () -> Unit, accounts: () -> Unit,
+    add: () -> Unit, discover: () -> Unit,
 ) {
-    val owned = remember(games) { games.filter { !it.game.isPlaceholder && !it.game.isUnowned } }
-    val ports = remember(owned) { owned.filter { it.row.ports > 0 } }
+    val owned = remember(games) { games.filter { !it.game.isPlaceholder && it.game.isMine } }
+    val ports = remember(owned) { owned.filter { it.row.ports > 0 && !it.spare } }
     // Played from here last, or else the one installed last: what the page opens on.
     val ready = remember(ports) { ports.filter { it.installed }.sortedWith(compareByDescending<Shown> { it.played }.thenByDescending { it.added }.thenBy { it.game.name.lowercase() }) }
     val hero = ready.firstOrNull()
@@ -145,7 +164,7 @@ internal fun HomeScreen(
     val newPorts = fresh.filter { System.currentTimeMillis() - it.added < 30L * 86_400_000 }
     val shelves = buildList {
         if (ready.size > 1) add(Triple("Installed games", ready.drop(1), installed))
-        ports.filter { it.game.key in favourites }.takeIf { it.isNotEmpty() }?.let { add(Triple("Favourites", it, null)) }
+        ports.filter { it.isFavourite(favourites) }.takeIf { it.isNotEmpty() }?.let { add(Triple("Favourites", it, null)) }
         if (newPorts.isNotEmpty() && hero != null) add(Triple("Recently added", newPorts, null))
         if (hero == null && fresh.isNotEmpty()) add(Triple("Games you can set up", fresh, { browse(null) }))
     }
@@ -163,12 +182,34 @@ internal fun HomeScreen(
     val steam by services.steam.state.collectAsStateWithLifecycle()
     val gog by services.gog.signedIn.collectAsStateWithLifecycle()
     val epic by services.epic.signedIn.collectAsStateWithLifecycle()
+    val connected by services.storeConnected.collectAsStateWithLifecycle()
     val colors = MaterialTheme.colorScheme
+    // Nothing here yet, upright: the page fills the screen, with its buttons in thumb reach.
+    if (!rail && hero == null && shelves.isEmpty() && !connected && owned.isEmpty() && tasks.count == 0) return Column(Modifier.fillMaxSize().dpadEntry(homeEntry) { first.requestFocus() }.padding(horizontal = 14.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            IconButton(onClick = menu, modifier = Modifier.focusRing()) { Icon(Icons.Outlined.Menu, "Navigation") }
+            Text("Home", Modifier.weight(1f), style = MaterialTheme.typography.titleLarge)
+        }
+        Reach(false, top = {
+            Emblem(Modifier.fillMaxWidth().height(340.dp)) { Wordmark(200); PreviewMark() }
+            if (loading) LinearProgressIndicator(Modifier.fillMaxWidth().height(2.dp))
+            UpdateBanner()
+            DeviceBanner()
+        }) {
+            Column(Modifier.padding(horizontal = 4.dp), Arrangement.spacedBy(4.dp)) {
+                Text("PC and console ports on Android", style = MaterialTheme.typography.titleLarge)
+                Text("Use games from your stores, or PC and console files you already have. Your own files need no account.", color = PanelColors.subtle)
+            }
+            StartButtons(Modifier.fillMaxWidth(), add, discover, first = Modifier.focusRequester(first))
+        }
+        HintBar(listOf("Start" to "Menu", "A" to "Select"))
+    }
     Column(Modifier.fillMaxSize().dpadEntry(homeEntry) { first.requestFocus() }) {
         Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(horizontal = if (rail) 24.dp else 14.dp)) {
             if (!rail) Row(verticalAlignment = Alignment.CenterVertically) {
                 IconButton(onClick = menu, modifier = Modifier.focusRing()) { Icon(Icons.Outlined.Menu, "Navigation") }
-                Text("Home", style = MaterialTheme.typography.titleLarge)
+                Text("Home", Modifier.weight(1f), style = MaterialTheme.typography.titleLarge)
+                if (hero != null || shelves.isNotEmpty()) AddGamesButton(onClick = add)
             }
             if (hero == null) Box(Modifier.fillMaxWidth().heightIn(min = if (rail) 138.dp else 176.dp)) {
                 Orbit(Modifier.matchParentSize())
@@ -176,14 +217,19 @@ internal fun HomeScreen(
                     Text("Welcome to", fontFamily = FontFamily.Monospace, fontSize = 16.sp)
                     Spacer(Modifier.height(9.dp))
                     Wordmark(if (rail) 196 else 172)
+                    if (!rail) PreviewMark()
                     Spacer(Modifier.height(12.dp))
                     Text(if (rail) "PC and console ports on Android" else "PC and console ports\non Android", style = MaterialTheme.typography.bodyMedium)
+                    Text(if (rail) "Play games from your stores, or from PC and console files you already have." else "Use games from your stores, or\nfiles you already have.", style = MaterialTheme.typography.bodyMedium, color = PanelColors.subtle)
                 }
             }
             if (loading) LinearProgressIndicator(Modifier.fillMaxWidth().height(2.dp))
             UpdateBanner()
             DeviceBanner()
-            if (hero != null) Hero(hero, rail, Modifier.focusRequester(first), open)
+            // Nothing of the player's yet: the two ways to start. With games here, the button moves to the top.
+            if (hero == null && shelves.isEmpty()) StartButtons(Modifier.widthIn(max = 520.dp).fillMaxWidth().padding(vertical = 8.dp), add, discover, first = Modifier.focusRequester(first))
+            else if (hero == null && rail) AddGamesButton(onClick = add)
+            if (hero != null) Hero(hero, rail, Modifier.focusRequester(first), open, add)
             // Beside the menu, Activity's own number says it.
             if (tasks.count > 0 && !rail) LinkCard("Activity", tasks.summary, Modifier.padding(top = 12.dp), onClick = activity)
             shelves.forEachIndexed { at, (name, list, all) ->
@@ -197,18 +243,21 @@ internal fun HomeScreen(
                     }
                 }
             }
-            Spacer(Modifier.height(12.dp))
-            Heading("From your libraries") { browse(null) }
-            val stores = Store.entries.filter { it != Store.BACKUP || owned.any { g -> g.game.store == it } }
+            // Without any, there's nothing to list: Add games is where stores are connected.
+            val stores = if (!connected && owned.all { it.game.isFromFiles }) emptyList() else Store.entries.filter { it != Store.BACKUP || owned.any { g -> g.game.store == it } }
+            if (stores.isNotEmpty()) {
+                Spacer(Modifier.height(12.dp))
+                Heading("From your libraries") { browse(null) }
+            }
             @Composable fun StoreTile(store: Store, modifier: Modifier) {
-                val count = owned.count { it.game.store == store }
+                val count = owned.count { it.game.store == store && !it.game.isUnowned }
                 val connect = count == 0 && when (store) {
                     Store.STEAM -> steam !is SteamState.SignedIn && !services.steam.hasSavedLogin
                     Store.GOG -> !gog
                     Store.EPIC -> !epic
                     Store.BACKUP -> false
                 }
-                Row(modifier.then(if (hero == null && shelves.isEmpty() && store == Store.STEAM) Modifier.focusRequester(first) else Modifier)
+                Row(modifier
                     .heightIn(min = 68.dp).panel { if (connect) accounts() else browse(store) }
                     .padding(horizontal = 12.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
                     Icon(when (store) {
@@ -220,7 +269,7 @@ internal fun HomeScreen(
                     Column(Modifier.weight(1f).padding(start = 10.dp)) {
                         Text(store.label, fontWeight = FontWeight.Medium)
                         Text(when {
-                            connect -> "Manage account"
+                            connect -> "Connect"
                             count == 0 && loading -> "Syncing…"
                             count == 1 -> "1 game"
                             else -> "%,d games".format(count)
@@ -229,7 +278,7 @@ internal fun HomeScreen(
                     Icon(Icons.Outlined.ChevronRight, null, Modifier.size(18.dp))
                 }
             }
-            if (rail) BoxWithConstraints(Modifier.fillMaxWidth()) {
+            if (rail && stores.isNotEmpty()) BoxWithConstraints(Modifier.fillMaxWidth()) {
                 val width = (maxWidth / min(3, stores.size)).coerceAtLeast(170.dp)
                 Row(Modifier.sideScroll()) {
                     stores.forEach { StoreTile(it, Modifier.width(width)) }
@@ -246,26 +295,29 @@ private fun Modifier.panel(click: () -> Unit) = focusRing(tile).padding(3.dp).cl
 
 /** The game played last, ready to go again (V4 design, page 12). */
 @Composable
-private fun Hero(r: Shown, rail: Boolean, modifier: Modifier, open: (String) -> Unit) {
+private fun Hero(r: Shown, rail: Boolean, modifier: Modifier, open: (String) -> Unit, add: () -> Unit) {
     val s = PortHubApp.services
     val jobs by s.jobs.state.collectAsStateWithLifecycle()
     val recipe = remember(r) {
-        val here = (r.row.installable + r.row.selfBuilt).filter { s.installer.isInstalled(s.installer.knownPackage(it)) }
-        here.firstOrNull { it.id == s.shelf.port(r.game.key) } ?: here.firstOrNull()
+        val here = (r.row.installable + r.row.selfBuilt).filter(s::isInstalled)
+        here.firstOrNull { it.id == r.copies.firstNotNullOfOrNull(s.shelf::port) } ?: here.firstOrNull()
     } ?: return
     val busy = jobs[s.actions.setupKey(recipe)]?.running == true || jobs[s.actions.cloudKey(r.game)]?.running == true
     // A setup that stopped half-way, or an app someone else signed: its page says what to do first.
     val whole = remember(r, jobs) { s.actions.readiness(r.game, recipe) !in listOf(dev.porthub.setup.Readiness.UNFINISHED, dev.porthub.setup.Readiness.REPLACED) }
-    HeroContent(r.game, r.played, if (busy) "See progress" else if (whole) "Play" else "Finish setup", rail, modifier, { open(r.game.key) }) {
+    HeroContent(r.game, r.played, if (busy) "See progress" else if (whole) "Play" else "Finish setup", rail, modifier, { open(r.game.key) }, if (rail) { { AddGamesButton(onClick = add) } } else null) {
         if (whole && !busy) s.actions.launchPort(recipe, r.game) else open(r.game.key)
     }
 }
 
 @Composable
-internal fun HeroContent(game: dev.porthub.store.LibraryGame, played: Long, label: String, rail: Boolean, modifier: Modifier, open: () -> Unit, act: () -> Unit) {
+internal fun HeroContent(game: dev.porthub.store.LibraryGame, played: Long, label: String, rail: Boolean, modifier: Modifier, open: () -> Unit, corner: (@Composable () -> Unit)? = null, act: () -> Unit) {
     val high = androidx.compose.ui.platform.LocalConfiguration.current.screenHeightDp.dp
     Column(Modifier.padding(top = if (rail) 14.dp else 4.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        GroupLabel(if (played > 0) "Continue playing" else "Ready to play", Modifier.padding(horizontal = 4.dp))
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            GroupLabel(if (played > 0) "Continue playing" else "Ready to play", Modifier.weight(1f).padding(horizontal = 4.dp))
+            corner?.invoke()
+        }
         BoxWithConstraints(Modifier.fillMaxWidth()) {
             val size = if (rail) Modifier.height(minOf(maxWidth / 3.1f, high * 0.45f).coerceAtLeast(120.dp)) else Modifier.aspectRatio(616f / 353f)
             Box(Modifier.fillMaxWidth().then(size).focusRing(tile).clip(tile).clickable(onClick = open)) {
@@ -300,12 +352,18 @@ private fun Heading(title: String, action: (() -> Unit)?) = Row(
     (if (action != null) Modifier.focusRing().clip(tile).clickable(onClick = action) else Modifier).heightIn(min = 40.dp).padding(6.dp),
     verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp),
 ) {
-    Text(title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+    Text(title, style = SectionStyle)
     if (action != null) Icon(Icons.Outlined.ChevronRight, null, Modifier.size(18.dp))
 }
 
+/** Says that this PortHub is an early build. */
 @Composable
-private fun Wordmark(width: Int) {
+private fun PreviewMark() {
+    if (PortHubApp.services.updater.preview) Text("PREVIEW", Modifier.padding(top = 2.dp), color = MaterialTheme.colorScheme.primary, fontSize = 10.sp, fontWeight = FontWeight.Bold, lineHeight = 11.sp)
+}
+
+@Composable
+internal fun Wordmark(width: Int) {
     val accent = MaterialTheme.colorScheme.primary
     Canvas(Modifier.width(width.dp).aspectRatio(41f / 7).semantics { contentDescription = "PortHub" }) {
         val unit = size.width / 41
@@ -326,7 +384,7 @@ private fun Wordmark(width: Int) {
 }
 
 @Composable
-private fun Orbit(modifier: Modifier) {
+internal fun Orbit(modifier: Modifier) {
     Canvas(modifier.clip(RoundedCornerShape(16.dp))) {
         val radius = min(size.width * .31f, size.height * 1.18f)
         val center = Offset(size.width * .81f, size.height + radius * .35f)

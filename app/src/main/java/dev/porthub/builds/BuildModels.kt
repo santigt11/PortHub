@@ -36,12 +36,14 @@ data class BuildRequest(
     val depots: List<Int> = emptyList(),
     /** Globs of the only files wanted; empty: all. */
     val files: List<String> = emptyList(),
+    /** The files come from a folder of the player's own, not from [product]'s store. */
+    val local: Boolean = false,
 ) {
     /** Two requests with the same selection are answered by the same download. The order of depots and globs doesn't matter. */
     val selection: String get() = listOf(
         product.store.name, product.id, product.namespace.orEmpty(), product.catalogItemId.orEmpty(), platform.name,
         arch.orEmpty(), branch.orEmpty(), depots.distinct().sorted().joinToString(","), files.distinct().sorted().joinToString("\n"),
-    ).joinToString("|")
+    ).joinToString("|") + if (local) "|local" else ""
 
     /** "the Linux build (branch beta)", for messages. */
     val label: String get() = "the ${platform.label} build" +

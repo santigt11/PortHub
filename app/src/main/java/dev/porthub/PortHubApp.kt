@@ -35,14 +35,24 @@ class PortHubApp : Application(), coil.ImageLoaderFactory {
     override fun onCreate() {
         super.onCreate()
         instance = this
+        dev.porthub.diagnostics.Log.open(java.io.File(filesDir, "log"))
         CrashReports.install(this)
+        CrashReports.logStart(this)
         installFullBouncyCastle()
         dev.porthub.steam.SteamCrypto.preferPlatformAes()
         dev.porthub.steam.LzmaWindows.install()
-        android.util.Log.i("PortHubApp", "LZMA windows capped: ${dev.porthub.steam.LzmaWindows.installed()}")
+        dev.porthub.diagnostics.Log.i("PortHubApp", "LZMA windows capped: ${dev.porthub.steam.LzmaWindows.installed()}")
         services = Services(this)
+        services.hideAccountNames()
+        services.actions.carryOn()
+        services.dialogs.notifyWhenAway(services.appScope, services.actions.foreground, services.actions.confirmRequest.map { it?.title })
         // Unity builds left behind when Android killed PortHub mid-build (no build runs this early).
-        Thread { java.io.File(cacheDir, "unitybuild").deleteRecursively() }.start()
+        val waiting = services.journal.waitingApps()
+        Thread {
+            java.io.File(cacheDir, "unitybuild").listFiles().orEmpty().filter { it !in waiting }.forEach { it.deleteRecursively() }
+            services.previousApps.discardAll()
+            services.installer.clearOldSessions()
+        }.start()
     }
 
     /**
@@ -86,33 +96,73 @@ class Services(app: Application) {
     val steamDownloads = SteamDownloads(steam)
     val cloudSaves = dev.porthub.steam.SteamCloudSaves(steam)
     val gog = GogClient(app, http, appScope)
+    val gogSaves = dev.porthub.gog.GogCloudSaves(http, java.io.File(app.filesDir, "gog-saves"), access = gog::cloudAccess)
     val epic = EpicClient(app, http, appScope)
     val files = GameFiles(app)
     val builtApps = dev.porthub.ports.BuiltAppStore(java.io.File(app.filesDir, "built-apps"))
+    val vault = dev.porthub.vault.Vault(app)
+    val originals = dev.porthub.vault.OriginalLists(app, steam, gog, epic)
     val history = dev.porthub.store.PlayHistory(app)
     val shelf = dev.porthub.store.Shelf(app)
     val gameSettings = dev.porthub.ports.GameSettings(app)
+    val previousApps = dev.porthub.ports.PreviousApps(java.io.File(app.filesDir, "previous"))
+
+    /**
+     * Whether [recipe]'s game is on this device: its port's app and, when that's a runner several games share, the game's own
+     * files. Without file access the files can't be seen, so then the app counts.
+     */
+    fun isInstalled(recipe: dev.porthub.ports.Recipe): Boolean = installer.isInstalled(installer.knownPackage(recipe)) &&
+        (recipe.launch == null || !placer.hasAllFilesAccess() || recipe.launch.placed(placer.sharedRoot(), recipe.data.requiredFiles))
 
     /** Every owned game across the signed-in stores. */
     val recipes = RecipeRepository(app)
     val device = dev.porthub.device.DeviceProfiles(app, appScope).also { d ->
+        recipes.runtime = { r -> if (r.unity?.others.isNullOrEmpty()) r else d.runtime(r, gameSettings.runtime(r)).recipe }
         // An installed game always keeps its Play button, whatever the rules say.
-        recipes.blocked = { r -> d.blocked(r)?.takeUnless { installer.isInstalled(installer.knownPackage(r)) } }
+        recipes.testedCode = { g, r -> files.tested(g, r.id) == true }
+        recipes.blocked = { r -> d.blocked(r)?.takeUnless { isInstalled(r) } }
     }
     val drivers = dev.porthub.device.DriverRegistry(app, device, appScope)
     val credits = dev.porthub.ports.CreditsRepository(app)
     val catalog = Catalog(app, http)
     val backups = Backups(app, recipes, catalog)
 
+    /** Keeps the signed-in stores' names and ids out of logs and reports. */
+    fun hideAccountNames() {
+        steam.savedAccount?.let(dev.porthub.diagnostics.ReportCleaner::hide)
+        appScope.launch { steam.state.collect { if (it is dev.porthub.steam.SteamState.SignedIn) dev.porthub.diagnostics.ReportCleaner.hide(it.account) } }
+        appScope.launch { gog.signedIn.collect { dev.porthub.diagnostics.ReportCleaner.hide(gog.userId) } }
+        appScope.launch {
+            epic.signedIn.collect { listOf(epic.userId, epic.displayName).forEach(dev.porthub.diagnostics.ReportCleaner::hide) }
+        }
+    }
+
     /** The user's backups plus a placeholder for each supported console port they haven't added yet. */
     private val consoleGames = combine(backups.library, catalog.ports) { b, _ -> b + backups.placeholders(b) }
 
-    /** Every owned game across the signed-in stores, plus the user's own backups. */
+    /** Every owned game across the signed-in stores, the user's own backups, and the PC games they chose their own files of. */
     val library: StateFlow<List<LibraryGame>> =
         combine(steam.library, gog.library, epic.library, consoleGames) { s, g, e, b ->
             // Keys must be unique: the library grid crashes on duplicates.
-            (s.map { it.toLibraryGame() } + g + e + b).distinctBy { it.key }.sortedBy { it.name.lowercase() }
+            (s.map { it.toLibraryGame() } + g + e + b).distinctBy { it.key }
+        }.combine(vault.sources) { lib, files ->
+            val own = if (files.isEmpty()) emptyList() else unownedGames(lib).filter { it.key in files }.map { it.copy(meta = it.meta + ("files" to "true")) }
+            (lib + own).sortedBy { it.name.lowercase() }
         }.stateIn(appScope, SharingStarted.Eagerly, emptyList())
+
+    /** Games owned in several stores: the keys of all copies, by the key of each ([dev.porthub.store.GameCopies]). */
+    val copies: StateFlow<Map<String, List<String>>> = library.map { dev.porthub.store.GameCopies.of(it, recipes.all) }
+        .stateIn(appScope, SharingStarted.Eagerly, emptyMap())
+
+    /** The copy of a game that stands for all of [keys]. */
+    fun pickCopy(keys: List<String>, hasPort: (String) -> Boolean): String {
+        val games = library.value.associateBy { it.key }
+        return dev.porthub.store.GameCopies.pick(
+            keys, shelf::chosenAt,
+            setUpAt = { k -> journal.records.value.values.filter { it.game == k && it.status == dev.porthub.setup.SetupStatus.DONE }.maxOfOrNull { it.updatedAt } ?: 0L },
+            downloaded = { k -> games[k]?.let(files::isDownloaded) == true }, hasPort = hasPort,
+        )
+    }
 
     private val uiPrefs = app.getSharedPreferences("library_ui", android.content.Context.MODE_PRIVATE)
     private val _showUnowned = kotlinx.coroutines.flow.MutableStateFlow(uiPrefs.getBoolean("show_unowned", false))
@@ -180,6 +230,14 @@ class Services(app: Application) {
             st is dev.porthub.steam.SteamState.SignedIn || g || e || f.isNotEmpty() || files.isNotEmpty()
         }.stateIn(appScope, SharingStarted.Eagerly, false)
 
+    /** A store is signed in, so PortHub knows what's in that library. */
+    val storeConnected: StateFlow<Boolean> = combine(steam.state, gog.signedIn, epic.signedIn) { st, g, e ->
+        st is dev.porthub.steam.SteamState.SignedIn || steam.hasSavedLogin || g || e
+    }.stateIn(appScope, SharingStarted.Eagerly, false)
+
+    /** Where [game] comes from, as far as PortHub knows; null when it doesn't. */
+    fun ownership(game: LibraryGame): String? = dev.porthub.store.Ownership.label(game, storeConnected.value, vault.source(game) != null)
+
     fun refreshAll() {
         appScope.launch { steam.refreshLibrary() }
         appScope.launch { gog.refreshLibrary() }
@@ -193,17 +251,33 @@ class Services(app: Application) {
     val unityPlayer = dev.porthub.ports.UnityPlayerFiles(app, http)
     val unityClassLibs = dev.porthub.ports.UnityClassLibs(app, http)
     val bridge = dev.porthub.ports.PortBridge(app, appScope)
+    val reports = dev.porthub.diagnostics.ReportQueue(java.io.File(app.filesDir, "reports"))
+    /** Null in every normal build: then PortHub has nowhere to send a report, and offers no sending. */
+    val reportSending = BuildConfig.REPORTS_URL.ifEmpty { null }?.let { dev.porthub.diagnostics.ReportSending(reports, dev.porthub.diagnostics.Gateway(it, http)) }
+    val ownPlayReports = dev.porthub.diagnostics.OwnPlayReports(java.io.File(app.filesDir, "play-reports.json"))
+    private val community by lazy {
+        runCatching { dev.porthub.ports.PortJson.decodeFromString(dev.porthub.diagnostics.CommunityReports.serializer(), app.assets.open("community.json").use { it.readBytes().decodeToString() }) }
+            .onFailure { dev.porthub.diagnostics.Log.e("PlayReports", "community.json can't be read", it) }.getOrDefault(dev.porthub.diagnostics.CommunityReports())
+    }
+
+    /** What players say about [recipe], for devices like this one first. */
+    fun playerWords(recipe: dev.porthub.ports.Recipe): List<String> =
+        device.profile.value.let { community.about(recipe.id, it.model, it.gpu, actions.playRelease(recipe)) }
     val journal = dev.porthub.setup.SetupJournal(java.io.File(app.filesDir, "setup"))
-    val unityBuilder = dev.porthub.ports.UnityBuilder(app, unityPlayer, unityClassLibs, placer, dev.porthub.ports.GameIcon(steam, http), steamId = { steam.steamId64() }, hostProperties = bridge::hostProperties)
-    val macBuilder = dev.porthub.ports.MacBuilder(app, unityBuilder, placer, dev.porthub.ports.GameIcon(steam, http), hostProperties = bridge::hostProperties)
-    val keepDrivingBuilder = dev.porthub.ports.KeepDrivingBuilder(app, unityBuilder, placer, dev.porthub.ports.GameIcon(steam, http), hostProperties = bridge::hostProperties)
-    val itbBuilder = dev.porthub.ports.ItbBuilder(app, unityBuilder, placer, dev.porthub.ports.GameIcon(steam, http), hostProperties = bridge::hostProperties)
-    val homeApps = dev.porthub.ports.HomeApps(app, unityBuilder, dev.porthub.ports.GameIcon(steam, http))
-    val icons = dev.porthub.ports.GameIcon(steam, http)
+    val icons = dev.porthub.ports.GameIcon(steam, http, java.io.File(app.filesDir, "icons"))
+    val unityBuilder = dev.porthub.ports.UnityBuilder(app, unityPlayer, unityClassLibs, placer, icons, steamId = { steam.steamId64() }, hostProperties = bridge::hostProperties)
+    val macBuilder = dev.porthub.ports.MacBuilder(app, unityBuilder, placer, icons, hostProperties = bridge::hostProperties)
+    val godotBuilder = dev.porthub.ports.GodotBuilder(app, unityBuilder, placer, icons, hostProperties = bridge::hostProperties)
+    val keepDrivingBuilder = dev.porthub.ports.KeepDrivingBuilder(app, unityBuilder, placer, icons, hostProperties = bridge::hostProperties)
+    val itbBuilder = dev.porthub.ports.ItbBuilder(app, unityBuilder, placer, icons, hostProperties = bridge::hostProperties)
+    val homeApps = dev.porthub.ports.HomeApps(app, unityBuilder, icons)
     val embedBuilder = dev.porthub.ports.EmbedBuilder(app, unityBuilder, hostProperties = bridge::hostProperties)
     val switchConvert = dev.porthub.backup.SwitchConvert(app)
     val systemFiles = dev.porthub.backup.SystemFiles(app, switchConvert).also { appScope.launch { it.rescan() } }
     val jobs = Jobs()
+    val work = dev.porthub.work.Downloads(app)
+    val dialogs = SystemDialogs(app)
     val actions = Actions(app)
-    val updater = AppUpdater(app, http, installer, appScope).also { it.checkIfDue() }
+    val imports = dev.porthub.vault.GameImport(appScope, actions, vault) { files.dir(it) }
+    val updater = AppUpdater(app, http, installer, appScope).also { it.checkIfDue(); it.showWhatsNewIfUpdated() }
 }

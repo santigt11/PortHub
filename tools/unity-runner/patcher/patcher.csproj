@@ -10,6 +10,7 @@
   <ItemGroup>
     <EmbeddedResource Include="layouts-5.3.json" LogicalName="layouts-5.3.json" />
     <EmbeddedResource Include="layouts-2017.4.json" LogicalName="layouts-2017.4.json" />
+    <EmbeddedResource Include="layouts-2019.4.json" LogicalName="layouts-2019.4.json" />
     <EmbeddedResource Include="layouts-2020.3.json" LogicalName="layouts-2020.3.json" />
     <EmbeddedResource Include="layouts-2021.3.json" LogicalName="layouts-2021.3.json" />
     <EmbeddedResource Include="layouts-2022.3.json" LogicalName="layouts-2022.3.json" />

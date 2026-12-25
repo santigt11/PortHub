@@ -51,6 +51,9 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.foundation.layout.IntrinsicSize
+import androidx.compose.material.icons.outlined.FolderZip
+import androidx.compose.material.icons.outlined.FolderOpen
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.ExpandLess
@@ -104,6 +107,7 @@ import dev.porthub.ports.Offers
 import dev.porthub.ports.PortCredit
 import dev.porthub.ports.Recipe
 import dev.porthub.ports.SetupLevel
+import dev.porthub.vault.LocalCheck
 import dev.porthub.store.LibraryGame
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -117,7 +121,8 @@ fun GameScreen(gameKey: String, actions: Actions, onBack: () -> Unit, onOpen: (S
     val game = ownedGame ?: unowned.firstOrNull { it.key == gameKey }
         ?: run { Text("Game not found in your library."); return }
 
-    val offers = remember(game, catalogPorts) { Offers.forGame(game, s.recipes, s.catalog.matchesFor(game.name)) }
+    val runtimeChanges by s.gameSettings.runtimeChanges.collectAsStateWithLifecycle()
+    val offers = remember(game, catalogPorts, runtimeChanges) { Offers.forGame(game, s.recipes, s.catalog.matchesFor(game.name)) }
     val recipes = remember(offers) { offers.recipes + offers.generic.mapNotNull { Actions.genericRecipe(it, game) } }
     // Fully automatic installers lead; the others fold away as alternatives.
     val (primaryRecipes, alternativeRecipes) = remember(recipes) { Offers.primaryAndAlternatives(recipes) }
@@ -134,16 +139,15 @@ fun GameScreen(gameKey: String, actions: Actions, onBack: () -> Unit, onOpen: (S
     var pendingRefresh by rememberSaveable { mutableStateOf(false) }
     // Converting an .nsp/.xci: asks whether to apply a title update too (answered by the dialog below).
     var updatePrompt by remember { mutableStateOf<CompletableDeferred<Boolean>?>(null) }
+    /** A conversion that's waiting for the player's Switch keys: its port, and whether the whole setup follows. */
+    var needsKeys by remember { mutableStateOf<Pair<Recipe, Boolean>?>(null) }
     /**
      * Step 1 for a console port with no backup yet: pick the file, check it's this game, then open the
      * backup's own page and import it (or run the whole setup when [setUp] is set).
      */
     fun pickBackup(r: Recipe, setUp: Boolean, folder: Boolean = false, fromIso: Boolean = false, convert: Boolean = false) {
+        if (convert && !s.switchConvert.hasKeys()) { needsKeys = r to setUp; return }
         scope.launch {
-            if (convert && !s.switchConvert.hasKeys()) {
-                Toast.makeText(ctx, "Add your Switch's prod.keys in Settings, Accounts first.", Toast.LENGTH_LONG).show()
-                return@launch
-            }
             if ((folder || fromIso || convert) && !s.placer.hasAllFilesAccess()) {
                 Toast.makeText(ctx, "Turn on ${dev.porthub.ports.FileAccess.label}, then try again.", Toast.LENGTH_LONG).show()
                 ctx.startActivity(dev.porthub.ports.FileAccess.settingsIntent(ctx))
@@ -240,6 +244,43 @@ fun GameScreen(gameKey: String, actions: Actions, onBack: () -> Unit, onOpen: (S
         }
     }
 
+    val ownFolders by s.vault.sources.collectAsStateWithLifecycle()
+    /** Whether [r] can be set up from the player's own copy of the game, bought anywhere. */
+    fun takesFolder(r: Recipe) = game.store != dev.porthub.store.Store.BACKUP && LocalCheck.supports(r)
+    /** The recipe the player is choosing their own files for, by its id: it outlives a turn of the device. */
+    var ownFilesId by rememberSaveable { mutableStateOf<String?>(null) }
+    val ownFilesFor = recipes.firstOrNull { it.id == ownFilesId }
+    var guide by rememberSaveable { mutableStateOf(false) }
+    // The files were checked on their own page, which sent the player here to go on.
+    LaunchedEffect(Unit) {
+        val id = s.imports.setUp.value ?: return@LaunchedEffect
+        s.imports.setUp.value = null
+        recipes.firstOrNull { it.id == id }?.let { startSetup(it) }
+    }
+    needsKeys?.let { (r, setUp) ->
+        AlertDialog(
+            onDismissRequest = { needsKeys = null },
+            title = { Text("Add your Switch's keys") },
+            text = { Text("Converting this game needs prod.keys from your own Switch. They stay on this device. You can also manage them in Settings, System files and keys.") },
+            confirmButton = {
+                TextButton(modifier = Modifier.buttonRing(), onClick = {
+                    scope.launch {
+                        val uri = actions.pickFile() ?: return@launch
+                        runCatching { s.switchConvert.importKeys(uri) }
+                            .onSuccess { needsKeys = null; pickBackup(r, setUp, convert = true) }
+                            .onFailure { Toast.makeText(ctx, it.message ?: "PortHub couldn't read that file.", Toast.LENGTH_LONG).show() }
+                    }
+                }) { Text("Choose prod.keys") }
+            },
+            dismissButton = { TextButton({ needsKeys = null }, Modifier.buttonRing()) { Text("Cancel") } },
+        )
+    }
+    val browse by s.imports.browse.collectAsStateWithLifecycle()
+    if (browse == null) ownFilesFor?.let { r ->
+        ChooseFilesSheet(dev.porthub.vault.Wanted(game, r), { zip, keys -> s.imports.pick(zip, keys, dev.porthub.vault.Wanted(game, r), emptyList()) }, { ownFilesId = null; guide = true }) { ownFilesId = null }
+    }
+    if (guide) TransferSheet(null) { guide = false }
+
     // Bumped on resume so permission and "installed" checks refresh after visiting Settings or the installer.
     var tick by remember { mutableIntStateOf(0) }
     LifecycleResumeEffect(Unit) {
@@ -267,8 +308,8 @@ fun GameScreen(gameKey: String, actions: Actions, onBack: () -> Unit, onOpen: (S
                     "Only if the port needs a certain game version (step 1 says). Pick that update's .nsp next."
                 )
             },
-            confirmButton = { TextButton(onClick = { answer(true) }) { Text("Pick update") } },
-            dismissButton = { TextButton(onClick = { answer(false) }) { Text("No update") } },
+            confirmButton = { TextButton(modifier = Modifier.buttonRing(), onClick = { answer(true) }) { Text("Pick update") } },
+            dismissButton = { TextButton(modifier = Modifier.buttonRing(), onClick = { answer(false) }) { Text("No update") } },
         )
     }
     // Ports installed for this game, for the Play buttons up top (re-checked on resume via tick). A port PortHub can't
@@ -280,8 +321,11 @@ fun GameScreen(gameKey: String, actions: Actions, onBack: () -> Unit, onOpen: (S
     val working = setup?.running == true
     val saving = hades != null && jobs[actions.cloudKey(game)]?.running == true
     val installedRecipes = remember(recipes, tick, working) {
-        recipes.filter { s.installer.isInstalled(s.installer.knownPackage(it)) }
+        recipes.filter(s::isInstalled)
             .distinctBy { s.installer.knownPackage(it) }
+    }
+    val newRunner by androidx.compose.runtime.produceState(false, hades?.id, tick, working) {
+        value = hades != null && !working && kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { actions.canUpdateHadesRunner() }
     }
     val bestRecipe = primaryRecipes.firstOrNull { it.unavailable == null } ?: recipes.firstOrNull { it.unavailable == null }
     val firstAction = remember { FocusRequester() }
@@ -303,8 +347,11 @@ fun GameScreen(gameKey: String, actions: Actions, onBack: () -> Unit, onOpen: (S
     // The installed ports have settings of their own; before that, the one Set up would install.
     val withSettings = installedRecipes.ifEmpty { listOfNotNull(bestRecipe) }
     val inSettings = page == GamePage.SETTINGS && withSettings.isNotEmpty()
+    // The same game in the player's other stores. This copy's own choices come first.
+    val allCopies by s.copies.collectAsStateWithLifecycle()
+    val copies = listOf(gameKey) + allCopies[gameKey].orEmpty().filter { it != gameKey }
     // Play starts one port: the one chosen under Installers, or the first that's installed.
-    var chosen by rememberSaveable(gameKey) { mutableStateOf(s.shelf.port(gameKey)) }
+    var chosen by rememberSaveable(gameKey) { mutableStateOf(copies.firstNotNullOfOrNull(s.shelf::port)) }
     val selected = installedRecipes.firstOrNull { it.id == chosen } ?: installedRecipes.firstOrNull()
     val port = selected ?: recipes.firstOrNull { it.id == chosen && it.unavailable == null } ?: bestRecipe ?: recipes.firstOrNull()
     // The installer the Installers tab is about: the one Play or Set up uses, until another is marked there.
@@ -321,12 +368,15 @@ fun GameScreen(gameKey: String, actions: Actions, onBack: () -> Unit, onOpen: (S
     /** The setup of [r] as the checklist shows it: running, or where the last one stopped. */
     fun setupOf(r: Recipe) = SetupStages.view(
         r, journal[r.id], jobs[actions.setupKey(r)], actions.setupPart(game, r, jobs), backup = game.store == dev.porthub.store.Store.BACKUP,
+        own = actions.ownFolder(r, game) != null,
     )
     val check = rememberPortCheck(game, port, selected != null, tick, port?.let { jobs[actions.setupKey(it)] })
     val canPlay = selected != null && settingUp != selected && !saving && !deleting
 
     val view = settingUp?.let(::setupOf)
-    val played = s.history.lastPlayed(game.key) > 0
+    val hold by s.work.hold.collectAsStateWithLifecycle()
+    val paused = port != null && journal[port.id]?.status == SetupStatus.PAUSED
+    val played = copies.any { s.history.lastPlayed(it) > 0 }
     val whole = selected != null && view == null && !saving && check.problem == null
     val status: Pair<String, Color>? = when {
         !whole -> null
@@ -350,14 +400,23 @@ fun GameScreen(gameKey: String, actions: Actions, onBack: () -> Unit, onOpen: (S
             Row(Modifier.padding(horizontal = 4.dp), Arrangement.spacedBy(6.dp), Alignment.CenterVertically) {
                 SetupLevel.of(p, if (game.store == dev.porthub.store.Store.BACKUP) s.backups.inputFor(p) else null)?.let { LevelPill(it) }
                 if (!p.verified) UnverifiedPill()
+                if (takesFolder(p)) FilesPill(p)
             }
+            // Before the button, so nobody sets up something that can't run here.
+            if (page == GamePage.LAUNCH) RowCard(listOf({ CompatibilityRow(p) }))
         }
         when {
-            view != null -> SetupStageContent(view, first, onChecklist = { page = GamePage.PROGRESS }) { actions.cancel(game, settingUp) }
-            game.isUnowned -> {
-                StatusLine("Not in your library. Once you own it on Steam, GOG or Epic you can set it up here.")
-                PrimaryButton("Open the Steam store page", first) {
-                    ctx.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://store.steampowered.com/app/${game.id}/")))
+            view != null -> SetupStageContent(view, first, onChecklist = { page = GamePage.PROGRESS }, onPause = { actions.pause(settingUp) },
+                onMobile = if (hold == dev.porthub.work.Hold.MOBILE && view.message == dev.porthub.work.Hold.MOBILE.message) ({ s.work.mobileThisTime() }) else null) { actions.cancel(game, settingUp) }
+            game.isUnowned && (port == null || !takesFolder(port) || selected == null && gameKey !in ownFolders) -> {
+                val store = { ctx.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://store.steampowered.com/app/${game.id}/"))) }
+                val own = port?.takeIf { takesFolder(it) && s.device.check(it).blocks.isEmpty() }
+                val blocked = port?.let { p -> p.unavailable ?: s.device.check(p).blocks.joinToString(" ").ifEmpty { null } }
+                if (blocked != null) StatusLine(blocked, error)
+                else StatusLine(if (own == null) "Connect the store you have it on, and you can set it up here." else "Use your existing PC copy to set up this port.")
+                if (own == null) PrimaryButton("Get the game on Steam", first, onClick = store) else {
+                    PrimaryButton("Choose game files", first) { ownFilesId = own.id }
+                    LinkText("Get the game on Steam", onClick = store)
                 }
             }
             port == null -> {
@@ -371,7 +430,8 @@ fun GameScreen(gameKey: String, actions: Actions, onBack: () -> Unit, onOpen: (S
                     check.ready == Readiness.STEPS_LEFT && !played -> StatusLine("The Installers tab lists what to do the first time you open it.")
                 }
                 if (check.ready == Readiness.UNFINISHED) {
-                    PrimaryButton("Continue setup", first, enabled = !deleting && !saving) { startSetup(selected) }
+                    PrimaryButton(if (paused) "Resume setup" else "Continue setup", first, enabled = !deleting && !saving) { startSetup(selected) }
+                    if (actions.ownFolder(selected, game) != null) LinkText("Choose other files", arrow = false) { ownFilesId = selected.id }
                     LinkText("Play anyway", arrow = false) { if (canPlay) play(selected) }
                 } else PrimaryButton("Play", first, enabled = canPlay, icon = Icons.Outlined.PlayCircle) { play(selected) }
                 check.FailedStartCard(game, selected)
@@ -381,7 +441,7 @@ fun GameScreen(gameKey: String, actions: Actions, onBack: () -> Unit, onOpen: (S
                 val profile by s.device.profile.collectAsStateWithLifecycle()
                 val fit = remember(port, profile) { s.device.check(port) }
                 val blocked = port.unavailable ?: fit.blocks.joinToString(" ").takeIf { fit.blocks.isNotEmpty() }
-                val stopped = journal[port.id]?.takeIf { it.step != SetupStep.PREFLIGHT && it.status != SetupStatus.DONE }
+                val stopped = journal[port.id]?.takeIf { paused || it.step != SetupStep.PREFLIGHT && it.status != SetupStatus.DONE }
                 val failed = jobs[actions.setupKey(port)]?.error ?: stopped?.error
                 val input = if (game.store == dev.porthub.store.Store.BACKUP) s.backups.inputFor(port) else null
                 val gone = input?.pick == "gone"
@@ -389,16 +449,20 @@ fun GameScreen(gameKey: String, actions: Actions, onBack: () -> Unit, onOpen: (S
                     blocked != null -> StatusLine(blocked, error)
                     gone -> StatusLine("This port was taken down and can't be installed.", error)
                     failed != null -> StatusLine("Setup stopped: $failed", error)
+                    paused -> StatusLine(if (s.journal[port.id]?.step == SetupStep.PREFLIGHT) "Setup is paused before its download." else "Setup is paused. What's downloaded is kept.", warn)
                     stopped != null -> StatusLine("Setup stopped while ${stopped.step.doing}. Files that are right are kept.", warn)
                     game.isPlaceholder && input != null && input.needs.isNotBlank() -> StatusLine("Needs: ${input.needs}")
                     fit.advice.isNotEmpty() -> StatusLine(fit.advice.joinToString(" "), warn)
+                    ownFolders[gameKey] != null && actions.ownFolder(port, game) != null -> StatusLine("From your own files in \"${ownFolders.getValue(gameKey).name}\".")
                     s.files.isDownloaded(game) -> StatusLine("The game files are already downloaded.")
                 }
                 if (port.noSource) StatusLine("The port's author hasn't shared its code.", warn)
                 PrimaryButton(
-                    if (stopped != null) "Continue setup" else if (failed != null) "Try again" else "Set up game",
+                    if (paused) "Resume setup" else if (stopped != null) "Continue setup" else if (failed != null) "Try again" else "Set up game",
                     first, enabled = blocked == null && !gone && !deleting,
                 ) { startSetup(port) }
+                if (failed != null && blocked == null) LinkText("Report this problem", arrow = false) { actions.reviewReport(game, port) }
+                if (blocked == null && ownFolders[gameKey] != null && actions.ownFolder(port, game) != null) LinkText("Choose other files", arrow = false) { ownFilesId = port.id }
                 if (recipes.size > 1 && page != GamePage.DETAILS) LinkText("${recipes.size} installers available", onClick = toDetails)
             }
         }
@@ -406,18 +470,26 @@ fun GameScreen(gameKey: String, actions: Actions, onBack: () -> Unit, onOpen: (S
         if (view == null && !saving) saves?.let { it.error ?: it.message }?.takeIf { it.isNotBlank() }?.let { StatusLine(it, if (saves.error == null) PanelColors.subtle else error) }
     }
 
+    val saveStatus = if (game.isUnowned || port == null) null else rememberSaveStatus(game, recipes, cloud = selected != null, again = chosen to tick)
     var cloud by remember { mutableStateOf(false) }
+    var telling by remember { mutableStateOf<Recipe?>(null) }
+    telling?.let { r -> PlayReportDialog(game, r) { telling = null } }
     if (cloud) CloudSavesPanel(game, recipes) { cloud = false }
     val overview: @Composable () -> Unit = {
         RowCard(buildList<@Composable () -> Unit> {
-            port?.let { p -> add { CompatibilityRow(p) } }
-            if (game.steamAppId != null && !game.isUnowned) add {
-                val can = recipes.any { it.saves != null || it.hadesAudio != null }
-                IconRow(Icons.Outlined.Cloud, "Steam Cloud", if (saving) "Syncing" else "Manual sync available", later = if (can) null else "PortHub can't reach this port's saves yet") { cloud = true }
+            // Until it's set up, this is above the button.
+            port?.takeIf { selected != null || view != null }?.let { p -> add { CompatibilityRow(p, if (p == selected) { { telling = p } } else null) } }
+            if (saveStatus != null && game.store != dev.porthub.store.Store.BACKUP) add {
+                val syncing = jobs[actions.cloudKey(game)]?.running == true
+                IconRow(
+                    saveStatus.icon, game.cloudName, if (syncing) "Syncing" else saveStatus.line(), tint = saveStatus.color(),
+                    later = saveStatus.line().takeIf { saveStatus.kind == dev.porthub.saves.SaveStatus.Kind.UNSUPPORTED },
+                ) { cloud = true }
             }
+            port?.takeIf(::takesFolder)?.let { p -> add { FileRequirements(p) } }
             port?.let { p -> add {
-                val level = SetupLevel.of(p, if (game.store == dev.porthub.store.Store.BACKUP) s.backups.inputFor(p) else null)
-                IconRow(Icons.Outlined.Inventory2, if (selected != null) "Installed port" else "Port", listOfNotNull(dev.porthub.ports.PortNames.short(p.name, game.name, repoOf(p)), level?.label).joinToString(" · ")) { page = GamePage.DETAILS }
+                val by = developerOf(p, catalogOf(p, catalogPorts))
+                IconRow(Icons.Outlined.Inventory2, "Port and credits", listOfNotNull(dev.porthub.ports.PortNames.short(p.name, game.name, repoOf(p)), by?.let { "by $it" }).joinToString(", ")) { page = GamePage.DETAILS }
             } }
             if (isEmpty()) add { Text("No Android port for this game yet.", Modifier.padding(12.dp)) }
         })
@@ -425,6 +497,7 @@ fun GameScreen(gameKey: String, actions: Actions, onBack: () -> Unit, onOpen: (S
 
     val storage: @Composable () -> Unit = {
         Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
+            GameStorage(game, recipes, listOf(tick, deleting))
             // Ports built with the game inside their app: once the port has imported it, that copy can go.
             installedRecipes.filter { it.embed != null }.forEach { r ->
                 val slim = jobs[actions.slimKey(r)]
@@ -518,7 +591,7 @@ fun GameScreen(gameKey: String, actions: Actions, onBack: () -> Unit, onOpen: (S
                             if (hasBundles) {
                                 val path = "Internal storage/PortHub/${actions.folderName(game)}/StreamingAssets"
                                 if (hasDownload) Row(verticalAlignment = Alignment.CenterVertically) {
-                                    androidx.compose.material3.Checkbox(checked = alsoBundles, onCheckedChange = { alsoBundles = it })
+                                    androidx.compose.material3.Checkbox(checked = alsoBundles, onCheckedChange = { alsoBundles = it }, modifier = Modifier.buttonRing())
                                     Text("Also delete the files the game app reads, in $path", style = MaterialTheme.typography.bodySmall)
                                 }
                                 else Text("Deletes $path.", style = MaterialTheme.typography.bodySmall)
@@ -530,7 +603,7 @@ fun GameScreen(gameKey: String, actions: Actions, onBack: () -> Unit, onOpen: (S
                         }
                     },
                     confirmButton = {
-                        TextButton(onClick = {
+                        TextButton(modifier = Modifier.buttonRing(), onClick = {
                             confirmDelete = false
                             deleting = true
                             val dropBundles = hasBundles && (alsoBundles || !hasDownload)
@@ -546,10 +619,9 @@ fun GameScreen(gameKey: String, actions: Actions, onBack: () -> Unit, onOpen: (S
                             }
                         }) { Text("Delete") }
                     },
-                    dismissButton = { TextButton(onClick = { confirmDelete = false }) { Text("Cancel") } },
+                    dismissButton = { TextButton(modifier = Modifier.buttonRing(), onClick = { confirmDelete = false }) { Text("Cancel") } },
                 )
             }
-            if (!hasDownload && !hasBundles) Text("PortHub keeps no files for this game.", Modifier.padding(horizontal = 8.dp))
             Text(
                 "${android.text.format.Formatter.formatShortFileSize(ctx, ctx.filesDir.usableSpace)} free on this device. The build cache is under Game settings, Advanced.",
                 Modifier.padding(horizontal = 8.dp), style = MaterialTheme.typography.bodyMedium, color = PanelColors.subtle,
@@ -579,15 +651,17 @@ fun GameScreen(gameKey: String, actions: Actions, onBack: () -> Unit, onOpen: (S
                     choose = { ChooseInstaller(game, primaryRecipes + alternativeRecipes, r, bestRecipe, installedRecipes, notes, mark) },
                     compatibility = { CompatibilityCard(game, r) },
                     // A private import uses a temporary read grant, even on the first install.
-                    permissions = { if (!game.isUnowned && hades == null && r.unavailable == null) key(tick) { PermissionsCard(needsFileAccess = r.data.mode != "private") } },
+                    permissions = { if ((!game.isUnowned || takesFolder(r)) && hades == null && r.unavailable == null) key(tick) { PermissionsCard(needsFileAccess = r.data.mode != "private") } },
                     steps = {
                         if (hades != null) HadesInstallation(
                             hades, setup,
                             installedRecipes.isNotEmpty(), s.files.isDownloaded(game), !saving && !deleting,
                             onReinstall = { startSetup(hades) }, onUpdate = { startSetup(hades, true) },
-                        ) else if (!game.isUnowned) key(r.id to tick) {
+                            onRunner = { actions.updateHadesRunner(game, hades) }.takeIf { newRunner },
+                        ) else if (!game.isUnowned || takesFolder(r)) key(r.id to tick) {
                             RecipeCard(
-                                game, r, actions, onSetUp = { startSetup(r) },
+                                game, r, actions, onSetUp = { if (game.isUnowned && gameKey !in ownFolders) ownFilesId = r.id else startSetup(r) },
+                                onOwnFiles = { ownFilesId = r.id }.takeIf { takesFolder(r) },
                                 onPickBackup = { pickBackup(r, setUp = false) },
                                 onPickFolder = { pickBackup(r, setUp = false, folder = true) },
                                 onExtractIso = { pickBackup(r, setUp = false, fromIso = true) },
@@ -608,15 +682,17 @@ fun GameScreen(gameKey: String, actions: Actions, onBack: () -> Unit, onOpen: (S
         val home = r?.let { jobs[actions.homeKey(it)] }
         val favourites by s.shelf.favourites.collectAsStateWithLifecycle()
         ManageGame(
-            favourite = gameKey in favourites,
+            favourite = copies.any { it in favourites },
             home = if (r?.launch != null && !actions.hasHomeApp(r) && home?.running != true) "Add to home screen" else null,
             uninstall = r?.takeIf { settingUp == null }?.let { uninstallWarning(it) },
             updates = if (r != null && game.store != dev.porthub.store.Store.BACKUP) "Not ready yet. Set up again, in Installers, gets the newest files." else null,
             report = port?.let { jobs[actions.reportKey(it)] },
-            onFavourite = { s.shelf.setFavourite(gameKey, gameKey !in favourites) },
+            onFavourite = { s.shelf.setFavourite(gameKey, copies.none { it in favourites }, copies) },
+            otherCopies = library.filter { it.key in copies && it.key != gameKey }.map { g -> g.store.label to { s.shelf.choose(g.key); onOpen(g.key) } },
             onHome = { r?.let { actions.addToHomeScreen(game, it) } },
-            onReport = port?.let { p -> { actions.exportReport(game, p); Unit } },
-            onUninstall = { r?.let { scope.launch { s.installer.knownPackage(it)?.let { pkg -> s.installer.uninstall(pkg) }; tick++ } } },
+            onReport = port?.let { p -> { manage = false; actions.reviewReport(game, p); Unit } },
+            onTell = r?.let { { manage = false; telling = it } },
+            onUninstall = { r?.let { scope.launch { s.installer.knownPackage(it)?.let { pkg -> if (s.installer.uninstall(pkg)) s.previousApps.delete(it.id) }; tick++ } } },
             onClose = { manage = false },
         )
     }
@@ -641,11 +717,12 @@ fun GameScreen(gameKey: String, actions: Actions, onBack: () -> Unit, onOpen: (S
             }
         },
     ) { Box(Modifier.fillMaxSize()) {
-        // The game's art, blurred and dimmed behind its launch screen. Android before 12 can't blur, and would show it sharp.
+        // The game's art, blurred and dimmed behind its pages. Android before 12 can't blur, and would show it sharp.
+        val blurOn by LibraryFilters.blur
         if (page in GamePage.tabs && android.os.Build.VERSION.SDK_INT >= 31) {
             AsyncImage(
                 model = artOf(game).header.firstOrNull(), contentDescription = null, contentScale = ContentScale.Crop,
-                modifier = Modifier.fillMaxSize().alpha(0.22f),
+                modifier = (if (blurOn) Modifier.fillMaxSize().blur(28.dp) else Modifier.fillMaxSize()).alpha(0.22f),
             )
             Box(Modifier.fillMaxSize().background(Brush.verticalGradient(0f to Color.Transparent, 0.7f to MaterialTheme.colorScheme.background)))
         }
@@ -659,7 +736,7 @@ fun GameScreen(gameKey: String, actions: Actions, onBack: () -> Unit, onOpen: (S
                     maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f).padding(start = 4.dp),
                 )
                 if (page in GamePage.tabs) {
-                    if (game.steamAppId != null && !game.isUnowned) CloudSavesButton(game, recipes)
+                    if ((game.store == dev.porthub.store.Store.STEAM || game.store == dev.porthub.store.Store.GOG) && !game.isUnowned) CloudSavesButton(game, recipes, saveStatus)
                     if (withSettings.isNotEmpty()) SettingsCog(false) { page = GamePage.SETTINGS }
                     if (!game.isUnowned) IconButton(onClick = { manage = true }, modifier = Modifier.focusRing(CircleShape)) { Icon(Icons.Filled.MoreVert, "Manage game") }
                 }
@@ -736,6 +813,28 @@ internal fun ModsPill() = Text(
 
 internal val ModsInk = Color(0xFF7CC4F5)
 
+/** Which computer's version of the game a port takes. */
+@Composable
+private fun FilesPill(recipe: Recipe) = Text(
+    "${recipe.platform.label} files", Modifier.background(PanelColors.item, RoundedCornerShape(50)).padding(horizontal = 9.dp, vertical = 3.dp),
+    style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold, color = PanelColors.subtle, maxLines = 1,
+)
+
+/** What a copy of the game must hold: the version in view, the files on a press. */
+@Composable
+private fun FileRequirements(recipe: Recipe) {
+    var open by rememberSaveable(recipe.id) { mutableStateOf(false) }
+    var guide by rememberSaveable { mutableStateOf(false) }
+    Column {
+        IconRow(Icons.Outlined.FolderOpen, "File requirements", "The game's ${recipe.platform.label} version, complete") { open = !open }
+        if (open) Column(Modifier.padding(start = 6.dp, end = 6.dp, bottom = 8.dp)) {
+            RequiredFiles(recipe)
+            LinkText("Transfer the game from your PC") { guide = true }
+        }
+    }
+    if (guide) TransferSheet(null) { guide = false }
+}
+
 /** "Unverified" as a grey pill: nobody at PortHub has set this port up and played it yet. */
 @Composable
 internal fun UnverifiedPill() {
@@ -803,6 +902,8 @@ private fun RecipeCard(
     onPickFolder: () -> Unit,
     onExtractIso: () -> Unit,
     onConvert: () -> Unit,
+    /** Picks the player's own files of the game; null when this port can't be set up from those. */
+    onOwnFiles: (() -> Unit)? = null,
 ) {
     val ctx = LocalContext.current
     val s = PortHubApp.services
@@ -818,10 +919,13 @@ private fun RecipeCard(
     val setupJob = jobs[actions.setupKey(recipe)]
     val isoJob = jobs[actions.isoKey(recipe)]
 
+    val ownFolders by s.vault.sources.collectAsStateWithLifecycle()
+    val own = ownFolders[game.key]?.takeIf { onOwnFiles != null }
     val request = actions.requestFor(recipe, game)
     val downloaded = s.files.isDownloadedFor(game, request) && dlJob?.running != true
     val pkg = s.installer.knownPackage(recipe)
     val installed = s.installer.isInstalled(pkg)
+    val inPlace = remember(recipe, apkJob?.running, setupJob?.running) { actions.inPlace(recipe) }
     val placed = dataJob?.let { !it.running && it.error == null } == true
     val branch = actions.branchFor(recipe, game)
 
@@ -831,7 +935,7 @@ private fun RecipeCard(
     SectionCard("Setup steps", trailing = {
         if (!gone && recipe.unavailable == null) {
             if (busy) TextButton(onClick = { actions.cancel(game, recipe) }, modifier = Modifier.focusRing(RoundedCornerShape(24.dp))) { Text("Cancel") }
-            else OutlinedButton(onClick = onSetUp, enabled = setUpEnabled, modifier = Modifier.focusRing(RoundedCornerShape(24.dp))) { Text(if (installed) "Set up again" else "Run all") }
+            else OutlinedButton(onClick = onSetUp, enabled = setUpEnabled, modifier = Modifier.focusRing(RoundedCornerShape(24.dp))) { Text(if (s.isInstalled(recipe)) "Set up again" else "Run all") }
         }
     }) {
             if (gone) Text("This port was taken down and can't be installed.", color = MaterialTheme.colorScheme.error)
@@ -854,7 +958,7 @@ private fun RecipeCard(
                 Text(why, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.error)
                 if (repoUrl != null) OutlinedButton(
                     onClick = { ctx.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(repoUrl))) },
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier = Modifier.fillMaxWidth().buttonRing(),
                 ) { Text("Open the port's page") }
                 return@SectionCard
             }
@@ -912,7 +1016,7 @@ private fun RecipeCard(
                             },
                             detail = (input?.needs?.takeIf { it.isNotBlank() }?.let { needs ->
                                 if (convertible) needs + (if (s.switchConvert.hasKeys()) " Have an .nsp/.xci? Convert it below."
-                                else " Have an .nsp/.xci? Add your prod.keys in Settings, Accounts to convert it.") else needs
+                                else " Have an .nsp/.xci? PortHub can convert it with your prod.keys.") else needs
                             }) ?: when (system) {
                                 "n64" -> "Your cartridge dump (.z64, .v64 or .n64)"
                                 "switch" -> "Your dump: .nsp/.xci with keys, or exefs and romfs folders. See the port's README"
@@ -936,7 +1040,19 @@ private fun RecipeCard(
                         )
                     }
                 }
-            } else if (recipe.needsGameFiles && !game.isPlaceholder) Step(
+            } else if (own != null || game.isUnowned && onOwnFiles != null) Step(
+                done = downloaded,
+                title = "1. Check and copy your files",
+                detail = if (own != null) "From \"${own.name}\". Your own files are only read" else "From the folder or zip you have the game in",
+                job = dlJob,
+                canCancel = !busy,
+                onCancel = { actions.cancel(game, recipe) },
+                button = "Choose files",
+                enabled = !busy,
+                onClick = { onOwnFiles?.invoke() },
+                altButton = if (own == null) null else if (game.isUnowned) "Forget these files" else "Use ${game.store.label} instead",
+                onAlt = { s.vault.clear(game) },
+            ) else if (recipe.needsGameFiles && !game.isPlaceholder) Step(
                 done = downloaded,
                 title = when {
                     isBackup && s.backups.usedInPlace(game) -> "1. Check your backup"
@@ -959,6 +1075,8 @@ private fun RecipeCard(
                     else -> if (downloaded) "Update / verify" else "Download"
                 },
                 onClick = { actions.downloadGame(game, recipe) },
+                altButton = if (onOwnFiles != null && !busy) "Use my own files" else null,
+                onAlt = { onOwnFiles?.invoke() },
             )
             if (recipe.hadesAudio != null) Step(
                 done = installed,
@@ -969,7 +1087,7 @@ private fun RecipeCard(
                 enabled = setUpEnabled && s.installer.canInstall(),
                 onClick = { actions.setUp(game, recipe) },
             ) else if (recipe.ownApp) Step(
-                // Unity, macOS and Keep Driving games: PortHub builds the game's own app here.
+                // Unity, macOS, Keep Driving, ITB and Godot games: PortHub builds the game's own app here.
                 done = installed,
                 title = "2. Build the game for Android",
                 detail = when {
@@ -977,21 +1095,15 @@ private fun RecipeCard(
                     recipe.macos != null -> "Runs the game's Mac version with PortHub's macOS runner"
                     recipe.keepDriving != null -> "Runs the Windows version with PortHub's Box64 + DXVK runner"
                     recipe.itb != null -> "Runs the Linux version with PortHub's Box64 + SDL/gl4es/FMOD runner"
+                    recipe.godot != null -> "With Godot's Android player, downloaded once from Maven Central"
                     else -> "With Unity's Android player, downloaded once from Unity"
                 },
                 job = apkJob,
                 canCancel = !busy,
                 onCancel = { actions.cancel(game, recipe) },
                 button = if (installed) "Build again" else "Build",
-                enabled = downloaded && s.installer.canInstall() && s.placer.hasAllFilesAccess(),
-                onClick = {
-                    when {
-                        recipe.macos != null -> actions.buildMac(game, recipe)
-                        recipe.keepDriving != null -> actions.buildKeepDriving(game, recipe)
-                        recipe.itb != null -> actions.buildItb(game, recipe)
-                        else -> actions.buildUnity(game, recipe)
-                    }
-                },
+                enabled = (downloaded || inPlace) && s.installer.canInstall() && s.placer.hasAllFilesAccess(),
+                onClick = { actions.buildApp(game, recipe) },
             ) else Step(
                 done = installed,
                 title = if (recipe.needsGameFiles && !noFiles) "2. Install the port" else "Install the port",
@@ -1021,7 +1133,7 @@ private fun RecipeCard(
 
 /** "1.2 GB" / "830 MB". */
 internal fun formatSize(bytes: Long): String =
-    if (bytes >= 1L shl 30) "%.1f GB".format(bytes / (1L shl 30).toDouble()) else "${bytes shr 20} MB"
+    if (bytes >= 1L shl 30) "%.1f GB".format(bytes / (1L shl 30).toDouble()) else if (bytes in 1 until (1L shl 20)) "under 1 MB" else "${bytes shr 20} MB"
 
 @Composable
 private fun Step(
@@ -1056,7 +1168,7 @@ private fun Step(
                 if (p == null) LinearProgressIndicator(Modifier.fillMaxWidth())
                 else LinearProgressIndicator(progress = { p }, modifier = Modifier.fillMaxWidth())
                 if (job.cancellable || canCancel) Row(horizontalArrangement = Arrangement.End, modifier = Modifier.fillMaxWidth()) {
-                    TextButton(onClick = onCancel) { Text("Cancel") }
+                    TextButton(modifier = Modifier.buttonRing(), onClick = onCancel) { Text("Cancel") }
                 }
             }
             val line = job.error?.let { "Error: $it" } ?: job.message

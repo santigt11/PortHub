@@ -103,8 +103,7 @@ class GameSettingsTest {
         assertEquals(null, settings.runner(recipe("gravity-circuit-love")))
     }
 
-    @Test fun reportsLeaveAccountsOut() {
-        assertEquals("user [Steam id], [email] 76561", withoutAccounts("user 76561198000000001, a.b@c.example.com 76561"))
+    @Test fun aReportHasTheEndOfTheLog() {
         val f = File.createTempFile("log", ".txt").apply { writeText("first line\nsecond\nthird\n") }
         assertEquals("third\n", logTail(f, 10)); assertEquals(f.readText(), logTail(f)); f.delete()
     }

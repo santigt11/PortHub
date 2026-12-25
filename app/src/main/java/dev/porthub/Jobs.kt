@@ -14,7 +14,10 @@ data class JobState(
     val error: String? = null,
     /** Shows a Cancel button while running (see [Jobs.attach]). */
     val cancellable: Boolean = false,
-    val setupStep: Int = 0,
+    /** Stopping it now loses nothing: it can be paused. */
+    val pausable: Boolean = false,
+    /** Waiting for its turn, a connection or the charger, so it doesn't need the device awake. */
+    val idle: Boolean = false,
 )
 
 class Jobs {

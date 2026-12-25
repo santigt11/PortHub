@@ -115,7 +115,21 @@ int hades_fps_choice_now(void)
     int choice = hades_fps_state ? *hades_fps_state : hades_fps_choice;
     return fps_valid(choice) ? choice : 0;
 }
-int hades_fps_limit_now(void) { return fps_limits[hades_fps_choice_now()]; }
+// Every frame waits for the screen (FIFO), so a limit at or above its rate has
+// nothing to do. Timing it as well would drift against the screen and drop frames.
+static int64_t screen_period; // ns, 0 until known
+void hades_screen_period(int64_t ns)
+{
+    if (ns > 0 && ns != __atomic_exchange_n(&screen_period, ns, __ATOMIC_RELAXED))
+        fprintf(stderr, "[hades] screen at %.2f Hz\n", 1e9 / ns);
+}
+int hades_fps_limit_now(void)
+{
+    int limit = fps_limits[hades_fps_choice_now()];
+    int64_t period = __atomic_load_n(&screen_period, __ATOMIC_RELAXED);
+    // 2% covers screens at 59.94 and the like.
+    return limit && period && limit * period >= 980000000LL ? 0 : limit;
+}
 void hades_fps_persist(int choice)
 {
     if (!fps_valid(choice) || !hades_fps_file[0]) return;
@@ -186,8 +200,7 @@ static int replace_text(const char *path, size_t prefix, const char *middle, siz
 
 static const char *newline_of(const char *text) { return strstr(text, "\r\n") ? "\r\n" : "\n"; }
 
-// Add FPSButton below VSyncButton in ResolutionScreen.sjson, inheriting its
-// toggle style and geometry. Returns a malloc'd SJSON source.
+// [fjate] Widescreen patch helper: returns a malloc'd SJSON source with the FPS button.
 char *fps_patch_resolution_sjson(const char *source, size_t length, size_t *out_length)
 {
     char *text = malloc(length + 1);
@@ -236,20 +249,50 @@ char *fps_patch_resolution_sjson(const char *source, size_t length, size_t *out_
     return out;
 }
 
-static void patch_resolution_screen(const char *root)
+// Add FPSButton below VSyncButton in ResolutionScreen.sjson, inheriting its
+// toggle style and geometry. Returns whether the layout has the button.
+static int patch_resolution_screen(const char *root)
 {
     char path[PATH_MAX];
     snprintf(path, sizeof path, "%s/Content/Game/GUI/ResolutionScreen.sjson", root);
     size_t length = 0;
     char *text = read_text(path, &length);
-    if (!text) return;
-    size_t out_len = 0;
-    char *out = fps_patch_resolution_sjson(text, length, &out_len);
-    if (out) {
-        if (out_len != length || memcmp(out, text, length)) write_text(path, out, out_len);
-        free(out);
+    if (!text) return 0;
+    char *resolution = strstr(text, "ResolutionButton");
+    char *y460 = resolution ? strstr(resolution, "Y = 460") : NULL;
+    int move_resolution = y460 && y460 - resolution < 600;
+    if (move_resolution) memcpy(y460 + 4, "522", 3);
+    if (strstr(text, "FPSButton")) {
+        if (move_resolution) write_text(path, text, length);
+        free(text);
+        return 1;
     }
+    char *confirm = strstr(text, "ConfirmButton");
+    if (!confirm || !strstr(text, "VSyncButton")) {
+        fprintf(stderr, "[hades] ResolutionScreen.sjson has unexpected layout\n");
+        free(text);
+        return 0;
+    }
+    char *line = confirm;
+    while (line > text && line[-1] != '\n') --line;
+    const char *nl = newline_of(text);
+    char block[512];
+    snprintf(block, sizeof block,
+        "    FPSButton =%s"
+        "    {%s"
+        "      InheritFrom = \"VSyncButton\"%s"
+        "      AttachTo = \"VSyncButton\"%s"
+        "      OffsetX = 0%s"
+        "      OffsetY = 62%s"
+        "      Font = \"AlegreyaSansRegular\"%s"
+        "      HelpTextId = \"ResolutionScreen_FPS\"%s"
+        "    }%s"
+        "%s", nl, nl, nl, nl, nl, nl, nl, nl, nl, nl);
+    size_t prefix = (size_t)(line - text);
+    int added = replace_text(path, prefix, block, prefix, text, length);
+    if (!added) fprintf(stderr, "[hades] cannot write ResolutionScreen.sjson\n");
     free(text);
+    return added;
 }
 
 // HelpText files: give ResolutionScreen_FPS a description in every installed
@@ -308,63 +351,60 @@ static void patch_help_texts(const char *root)
     closedir(dir);
 }
 
-static void install_fps_files(const char *root)
-{
-    patch_resolution_screen(root);
-    patch_help_texts(root);
-}
+// The hooks replace whole instructions. Compare the ones after them too, so
+// another engine build doesn't match by chance.
+static const struct { u32 rva; unsigned char opcode, size; unsigned char original[11]; } fps_hooks[] = {
+    { 0x1cda75, 0xe8, 10, { 0xba, 0x10, 0x00, 0x00, 0x00, 0xb9, 0xe0, 0x0c, 0x00, 0x00 } },
+    { 0x1ce782, 0xe9, 11, { 0x48, 0x8b, 0x5c, 0x24, 0x30, 0x48, 0x83, 0xc4, 0x20, 0x5f, 0xc3 } },
+};
 
-static int patch_relative(unsigned char *site, const unsigned char *original, size_t size,
-                          unsigned char opcode, uintptr_t target, const char *label)
+static int fps_engine_known(const pe_image_t *img)
 {
-    if (memcmp(site, original, size)) {
-        fprintf(stderr, "[hades] %s patch skipped: engine bytes differ\n", label);
-        return 0;
-    }
-    uintptr_t page = (uintptr_t)site & ~(uintptr_t)4095;
-    if (mprotect((void *)page, 4096, PROT_READ | PROT_WRITE | PROT_EXEC)) return 0;
-    int64_t delta = (int64_t)target - (int64_t)((uintptr_t)site + 5);
-    if (delta < INT32_MIN || delta > INT32_MAX) return 0;
-    int32_t relative = (int32_t)delta;
-    site[0] = opcode;
-    memcpy(site + 1, &relative, sizeof relative);
-    for (size_t i = 5; i < size; ++i) site[i] = 0x90;
-    __builtin___clear_cache((char *)site, (char *)site + size);
-    mprotect((void *)page, 4096, PROT_READ | PROT_EXEC);
+    if (img->size < FPS_CAVE_RVA + sizeof fps_menu_blob) return 0;
+    for (size_t i = 0; i < sizeof fps_hooks / sizeof *fps_hooks; ++i)
+        if (memcmp(img->base + fps_hooks[i].rva, fps_hooks[i].original, fps_hooks[i].size)) return 0;
+    for (size_t i = 0; i < sizeof fps_menu_blob; ++i)
+        if (img->base[FPS_CAVE_RVA + i]) return 0;
     return 1;
 }
 
-static void install_fps_hook(pe_image_t *img, int choice)
+static int unprotect(unsigned char *at)
 {
-    unsigned char *cave = img->base + FPS_CAVE_RVA;
-    static const unsigned char init_original[5] = { 0xba, 0x10, 0x00, 0x00, 0x00 };
-    static const unsigned char update_original[5] = { 0x48, 0x8b, 0x5c, 0x24, 0x30 };
-    size_t blob_size = sizeof fps_menu_blob;
-    for (size_t i = 0; i < blob_size; ++i) {
-        if (cave[i]) {
-            fprintf(stderr, "[hades] FPS menu hook skipped: code cave is not empty\n");
-            return;
-        }
-    }
-    uintptr_t cave_page = (uintptr_t)cave & ~(uintptr_t)4095;
-    if (mprotect((void *)cave_page, 4096, PROT_READ | PROT_WRITE | PROT_EXEC)) {
-        fprintf(stderr, "[hades] FPS menu hook skipped: cannot make code cave writable\n");
-        return;
-    }
-    memcpy(cave, fps_menu_blob, blob_size);
-    __builtin___clear_cache((char *)cave, (char *)cave + blob_size);
+    return !mprotect((void *)((uintptr_t)at & ~(uintptr_t)4095), 4096, PROT_READ | PROT_WRITE | PROT_EXEC);
+}
 
-    // Both hooks are 5-byte instructions followed by the next original opcode.
-    if (!patch_relative(img->base + 0x1cda75, init_original, sizeof init_original, 0xe8,
-                        (uintptr_t)cave, "FPS init") ||
-        !patch_relative(img->base + 0x1ce782, update_original, sizeof update_original, 0xe9,
-                        (uintptr_t)cave + FPS_UPDATE_OFF, "FPS update")) {
+// The game's files change only once the engine is known, and the engine only
+// once the layout has the button.
+static void install_fps_menu(pe_image_t *img, const char *root, int choice)
+{
+    if (!fps_engine_known(img)) {
+        fprintf(stderr, "[hades] no FPS setting: this engine build is not the known one\n");
         return;
     }
+    unsigned char *cave = img->base + FPS_CAVE_RVA;
+    int writable = unprotect(cave);
+    for (size_t i = 0; i < sizeof fps_hooks / sizeof *fps_hooks; ++i)
+        writable &= unprotect(img->base + fps_hooks[i].rva);
+    if (!writable) {
+        fprintf(stderr, "[hades] no FPS setting: cannot write to the engine's code\n");
+        return;
+    }
+    if (!patch_resolution_screen(root)) return;
+    patch_help_texts(root);
+
+    memcpy(cave, fps_menu_blob, sizeof fps_menu_blob);
     volatile int *state = (volatile int *)(cave + FPS_STATE_OFF);
     *state = choice;
+    const u32 targets[] = { FPS_CAVE_RVA, FPS_CAVE_RVA + FPS_UPDATE_OFF };
+    for (size_t i = 0; i < sizeof fps_hooks / sizeof *fps_hooks; ++i) {
+        unsigned char *site = img->base + fps_hooks[i].rva;
+        int32_t relative = (int32_t)(targets[i] - (fps_hooks[i].rva + 5));
+        site[0] = fps_hooks[i].opcode;
+        memcpy(site + 1, &relative, sizeof relative);
+        mprotect((void *)((uintptr_t)site & ~(uintptr_t)4095), 4096, PROT_READ | PROT_EXEC);
+    }
     hades_fps_state = state;
-    fprintf(stderr, "[hades] FPS menu hook installed\n");
+    fprintf(stderr, "[hades] FPS setting added\n");
 }
 
 int hades_probe(int argc, char **argv)
@@ -379,8 +419,6 @@ int hades_probe(int argc, char **argv)
     int display_w = 0, display_h = 0;
     display_size(&display_w, &display_h);
     int widescreen = widescreen_prepare(root, display_w, display_h);
-    if (widescreen) patch_help_texts(root);
-    else install_fps_files(root);
     setenv("BOX64_NOBANNER", "1", 1);
     setenv("BOX64_SHOWSEGV", "1", 1);
     // Perfil Box64 experimental (apagado por defecto): debug.porthub.hades.box64=1|2.
@@ -448,10 +486,9 @@ int hades_probe(int argc, char **argv)
     if (widescreen && !widescreen_patch_engine(img.base, img.size)) {
         fprintf(stderr, "[hades] widescreen: engine patch failed; restoring 16:9 UI\n");
         widescreen_restore_files(root);
-        install_fps_files(root);
         widescreen = 0;
     }
-    install_fps_hook(&img, hades_fps_choice);
+    install_fps_menu(&img, root, hades_fps_choice);
     shim_set_image(img.base, img.size, img.tls_rva);
     shim_note_image(img.base, img.size);
     seh_set_image(&img);

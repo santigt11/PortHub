@@ -8,7 +8,9 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material.icons.outlined.WarningAmber
+import androidx.compose.material.icons.outlined.PauseCircle
 import androidx.compose.material.icons.outlined.PlayCircle
+import androidx.compose.material.icons.outlined.Schedule
 import androidx.compose.material.icons.outlined.MoreHoriz
 import androidx.compose.material.icons.outlined.CheckCircle
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
@@ -55,6 +57,8 @@ import dev.porthub.ports.Recipe
 import dev.porthub.setup.Readiness
 import dev.porthub.setup.SetupRecord
 import dev.porthub.setup.SetupStages
+import dev.porthub.setup.StageState
+import dev.porthub.work.Hold
 import dev.porthub.setup.SetupStatus
 import dev.porthub.setup.SetupStep
 import dev.porthub.store.LibraryGame
@@ -67,19 +71,24 @@ import dev.porthub.store.Store
 internal class Task(
     val title: String, val line: String, val game: LibraryGame? = null, val count: String? = null, val progress: Float? = null, val percent: Boolean = false,
     val detail: String? = null, val running: Boolean = false, val cancel: (() -> Unit)? = null, val play: (() -> Unit)? = null,
+    val pause: (() -> Unit)? = null, val resume: (() -> Unit)? = null,
+    /** Waits for Wi-Fi: goes on over mobile data. */
+    val mobile: (() -> Unit)? = null,
 )
 
-internal class Tasks(val active: List<Task>, val attention: List<Task>, val recent: List<Task>) {
-    val count get() = active.size + attention.size
+internal class Tasks(val active: List<Task>, val attention: List<Task>, val recent: List<Task>, val queued: List<Task> = emptyList(), val paused: List<Task> = emptyList()) {
+    val count get() = active.size + queued.size + attention.size
     val summary get() = listOfNotNull(
-        "${active.size} active".takeIf { active.isNotEmpty() || attention.isEmpty() },
+        "${active.size} active".takeIf { active.isNotEmpty() || attention.size + queued.size + paused.size == 0 },
+        "${queued.size} up next".takeIf { queued.isNotEmpty() },
+        "${paused.size} paused".takeIf { paused.isNotEmpty() },
         (if (attention.size == 1) "1 needs attention" else "${attention.size} need attention").takeIf { attention.isNotEmpty() },
     ).joinToString(" / ")
 }
 
 /** What PortHub is doing, what waits for the player and what finished, from the same jobs and journal the game pages read. */
 internal fun tasks(
-    jobs: Map<String, JobState>, records: Map<String, SetupRecord>, games: List<Pair<LibraryGame, List<Recipe>>>, actions: Actions, ready: (LibraryGame, Recipe) -> Readiness,
+    jobs: Map<String, JobState>, records: Map<String, SetupRecord>, hold: Hold?, games: List<Pair<LibraryGame, List<Recipe>>>, actions: Actions, ready: (LibraryGame, Recipe) -> Readiness,
 ): Tasks {
     val byKey = games.associateBy { it.first.key }
     val byRecipe = games.flatMap { (g, rs) -> rs.map { it.id to (g to it) } }.toMap()
@@ -87,18 +96,23 @@ internal fun tasks(
     fun of(id: String): Pair<LibraryGame, Recipe>? = records[id]?.let { byKey[it.game] }?.let { (g, rs) -> rs.firstOrNull { it.id == id }?.let { g to it } } ?: byRecipe[id]
     val active = mutableListOf<Task>()
     val attention = mutableListOf<Task>()
+    val queued = mutableListOf<Pair<Long, Task>>()
+    val paused = mutableListOf<Task>()
     val shown = mutableSetOf<String>()
     for ((key, job) in jobs) if (job.running && key.startsWith("setup:")) {
         shown += key
         val (game, recipe) = of(key.removePrefix("setup:")) ?: continue
         shown += listOf(actions.downloadKey(game), actions.apkKey(recipe), actions.dataKey(recipe), actions.homeKey(recipe))
         recipe.companions.forEach { shown += "apk:$it" }
-        val view = SetupStages.view(recipe, records[recipe.id], job, actions.setupPart(game, recipe, jobs), game.store == Store.BACKUP) ?: continue
+        val view = SetupStages.view(recipe, records[recipe.id], job, actions.setupPart(game, recipe, jobs), game.store == Store.BACKUP, actions.ownFolder(recipe, game) != null) ?: continue
         val stop = if (view.cancellable) ({ actions.cancel(game, recipe) }) else null
-        if (view.waiting) attention += Task(game.name, view.message, game, cancel = stop)
+        val pause = if (view.pausable) ({ actions.pause(recipe) }) else null
+        if (view.now.state == StageState.QUEUED) queued += (records[recipe.id]?.askedAt ?: 0L) to Task(game.name, view.message, game, cancel = stop, pause = pause)
+        else if (view.waiting) attention += Task(game.name, view.message, game, cancel = stop)
         else active += Task(
             game.name, view.now.label, game, view.count, view.part ?: view.progress, percent = view.part != null,
-            detail = view.message.ifBlank { view.now.about }, running = true, cancel = stop,
+            detail = view.message.ifBlank { view.now.about }, running = true, cancel = stop, pause = pause,
+            mobile = if (hold == Hold.MOBILE && view.message == Hold.MOBILE.message) ({ PortHubApp.services.work.mobileThisTime() }) else null,
         )
     }
     for ((key, job) in jobs) if (job.running && key !in shown) {
@@ -109,7 +123,12 @@ internal fun tasks(
         else active += Task(title, job.label, game, progress = job.progress, percent = job.progress != null, detail = job.message.ifBlank { null }, running = true)
     }
     for (r in records.values.sortedByDescending { it.updatedAt }) {
-        if (jobs["setup:${r.recipe}"]?.running == true || r.step == SetupStep.PREFLIGHT || r.game !in byKey) continue
+        if (jobs["setup:${r.recipe}"]?.running == true || r.game !in byKey) continue
+        if (r.status == SetupStatus.PAUSED) {
+            val (game, recipe) = of(r.recipe) ?: continue
+            paused += Task(r.name, if (r.step == SetupStep.PREFLIGHT) "Paused before its download" else "Paused while ${r.step.doing}", game, resume = { actions.resume(game, recipe) }, cancel = { actions.drop(recipe) })
+        }
+        if (r.step == SetupStep.PREFLIGHT && r.status != SetupStatus.INTERRUPTED) continue
         // One the player cancelled isn't brought up again.
         if (r.status == SetupStatus.INTERRUPTED) attention += Task(r.name, "PortHub closed while ${r.step.doing}. It can carry on from there.", byKey[r.game]?.first)
         else if (r.status == SetupStatus.STOPPED && r.error != null) attention += Task(r.name, "Setup stopped: ${r.error}", byKey[r.game]?.first)
@@ -122,7 +141,7 @@ internal fun tasks(
             else -> null
         }
     }.take(8)
-    return Tasks(active, attention, recent)
+    return Tasks(active, attention, recent, queued.sortedBy { it.first }.map { it.second }, paused)
 }
 
 @Composable
@@ -130,8 +149,9 @@ internal fun rememberTasks(games: List<Shown>): Tasks {
     val s = PortHubApp.services
     val jobs by s.jobs.state.collectAsStateWithLifecycle()
     val records by s.journal.records.collectAsStateWithLifecycle()
-    val own = remember(games) { games.filter { !it.game.isUnowned }.map { it.game to (it.row.installable + it.row.selfBuilt) } }
-    return remember(jobs, records, own) { tasks(jobs, records, own, s.actions, s.actions::readiness) }
+    val hold by s.work.hold.collectAsStateWithLifecycle()
+    val own = remember(games) { games.filter { it.game.isMine }.map { it.game to (it.row.installable + it.row.selfBuilt) } }
+    return remember(jobs, records, hold, own) { tasks(jobs, records, hold, own, s.actions, s.actions::readiness) }
 }
 
 @Composable
@@ -142,17 +162,21 @@ internal fun ActivityScreen(tasks: Tasks, rail: Boolean, menu: () -> Unit, back:
         Column(Modifier.weight(1f).padding(horizontal = if (rail) Dim.gutter else 16.dp)) {
             PageTitle("Activity", rail, menu, back) { Text(tasks.summary, color = PanelColors.subtle, style = MaterialTheme.typography.bodyMedium) }
             Column(Modifier.verticalScroll(rememberScrollState()).padding(bottom = 16.dp), verticalArrangement = Arrangement.spacedBy(Dim.gap)) {
-                val lead = (tasks.active.ifEmpty { tasks.attention.ifEmpty { tasks.recent } }).firstOrNull()
+                val lead = with(tasks) { active + queued + paused + attention + recent }.firstOrNull()
                 fun focus(t: Task) = if (t === lead) Modifier.focusRequester(first) else Modifier
                 if (tasks.active.isNotEmpty()) GroupLabel("Active tasks")
                 tasks.active.forEach { ActiveCard(it, focus(it), open) }
+                if (tasks.queued.isNotEmpty()) GroupLabel("Up next", Modifier.padding(top = 4.dp))
+                tasks.queued.forEach { NoteCard(it, Icons.Outlined.Schedule, PanelColors.subtle, focus(it), open) }
+                if (tasks.paused.isNotEmpty()) GroupLabel("Paused", Modifier.padding(top = 4.dp))
+                tasks.paused.forEach { NoteCard(it, Icons.Outlined.PauseCircle, PanelColors.subtle, focus(it), open) }
                 if (tasks.attention.isNotEmpty()) GroupLabel("Needs attention", Modifier.padding(top = 4.dp))
                 tasks.attention.forEach { NoteCard(it, Icons.Outlined.WarningAmber, MaterialTheme.colorScheme.tertiary, focus(it), open) }
                 if (tasks.recent.isNotEmpty()) GroupLabel("Completed", Modifier.padding(top = 4.dp))
                 tasks.recent.forEach { NoteCard(it, Icons.Outlined.CheckCircle, PanelColors.good, focus(it), open) }
                 if (lead == null) Text("Nothing is being set up. Setups and downloads show here while they run.")
                 if (tasks.active.isNotEmpty()) Text(
-                    "Work stops if PortHub is closed. Set up again carries on from what's already here.",
+                    "Downloads carry on by themselves if Android closes PortHub or the connection drops.",
                     style = MaterialTheme.typography.bodySmall, color = PanelColors.subtle,
                 )
             }
@@ -180,8 +204,9 @@ private fun ActiveCard(t: Task, modifier: Modifier, open: (String) -> Unit) = Co
         Box {
             IconButton({ menu = true }, Modifier.focusRing(CircleShape)) { Icon(Icons.Outlined.MoreHoriz, "More for ${t.title}") }
             DropdownMenu(menu, { menu = false }) {
-                DropdownMenuItem({ Text("Pause (not ready yet)") }, {}, enabled = false)
-                DropdownMenuItem({ Text("Cancel") }, { menu = false; t.cancel?.invoke() }, enabled = t.cancel != null)
+                t.mobile?.let { DropdownMenuItem({ Text("Use mobile data this time") }, { menu = false; it() }, Modifier.focusTint()) }
+                DropdownMenuItem({ Text("Pause") }, { menu = false; t.pause?.invoke() }, Modifier.focusTint(), enabled = t.pause != null)
+                DropdownMenuItem({ Text("Cancel") }, { menu = false; t.cancel?.invoke() }, Modifier.focusTint(), enabled = t.cancel != null)
             }
         }
     }
@@ -208,5 +233,7 @@ private fun NoteCard(t: Task, icon: ImageVector, tint: Color, modifier: Modifier
         if (t.play == null && t.cancel == null && t.game != null) Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, null)
     }
     t.play?.let { IconButton(it, Modifier.focusRing(CircleShape)) { Icon(Icons.Outlined.PlayCircle, "Play ${t.title}") } }
+    t.pause?.let { LinkText("Pause", arrow = false, onClick = it) }
+    t.resume?.let { LinkText("Resume", arrow = false, onClick = it) }
     t.cancel?.let { LinkText("Cancel", arrow = false, color = Color.White, onClick = it) }
 }

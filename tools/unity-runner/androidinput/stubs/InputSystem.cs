@@ -5,13 +5,6 @@ namespace UnityEngine.InputSystem.LowLevel
 {
     public struct InputDeviceCommand { }
     public delegate long InputDeviceExecuteCommandDelegate(ref InputDeviceCommand command);
-
-    public struct GamepadState
-    {
-        public uint buttons;
-        public UnityEngine.Vector2 leftStick, rightStick;
-        public float leftTrigger, rightTrigger;
-    }
 }
 
 namespace UnityEngine.InputSystem.Layouts
@@ -36,16 +29,9 @@ namespace UnityEngine.InputSystem.Layouts
 
 namespace UnityEngine.InputSystem
 {
-    public class InputDevice { }
-    public class Gamepad : InputDevice { }
-
     public static class InputSystem
     {
         public static event Layouts.InputDeviceFindControlLayoutDelegate onFindLayoutForDevice { add { } remove { } }
-        public static event System.Action onBeforeUpdate { add { } remove { } }
         public static void RegisterLayout(string json, string name = null, Layouts.InputDeviceMatcher? matches = null) { }
-        public static T AddDevice<T>(string name = null) where T : InputDevice, new() { return null; }
-        public static InputDevice AddDevice(string layout, string name = null) { return null; }
-        public static void QueueStateEvent<T>(InputDevice device, T state, double time) where T : unmanaged { }
     }
 }

@@ -27,6 +27,8 @@ internal fun HadesInstallation(
     recipe: Recipe, setup: JobState?,
     installed: Boolean, cached: Boolean, enabled: Boolean,
     onReinstall: () -> Unit, onUpdate: () -> Unit,
+    /** Set when this PortHub has a newer runner than the installed game. */
+    onRunner: (() -> Unit)? = null,
 ) {
     val busy = setup?.running == true
     val shape = RoundedCornerShape(18.dp)
@@ -47,6 +49,10 @@ internal fun HadesInstallation(
                 else -> "PortHub downloads the Steam files, and builds the Android app. Allow about 8 GiB."
             }, style = MaterialTheme.typography.bodyMedium)
             if (!installed) Text("Android will ask you to confirm installation.", color = SetupPurple)
+            if (onRunner != null) {
+                Text("This PortHub has a newer Hades runner. Your game files and saves stay, and nothing is downloaded.")
+                androidx.compose.material3.Button(onClick = onRunner, enabled = enabled, modifier = Modifier.focusRing(RoundedCornerShape(24.dp))) { Text("Update runner") }
+            }
             if (installed || cached) {
                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     if (installed && cached) OutlinedButton(onClick = onReinstall, enabled = enabled,

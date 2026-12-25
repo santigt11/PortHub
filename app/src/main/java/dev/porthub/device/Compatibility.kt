@@ -56,9 +56,10 @@ data class PortNeeds(
 /**
  * A need written down by hand. For graphics, [tested] is when PortHub's own runner has it; otherwise it's what the port's
  * page says. [cpu] is a processor feature that [release] was seen to crash without; a later release may not need it.
+ * [gpu] is how the graphics chip's name has to start ("Adreno"), as the port's author says.
  */
 @Serializable
-data class NeedRule(val recipe: String, val vulkan: String? = null, val gles: String? = null, val cpu: String? = null, val release: String? = null, val tested: Boolean = false, val evidence: String)
+data class NeedRule(val recipe: String, val vulkan: String? = null, val gles: String? = null, val cpu: String? = null, val gpu: String? = null, val release: String? = null, val tested: Boolean = false, val evidence: String)
 
 /** Something seen to go wrong with [recipe] on [model]. */
 @Serializable
@@ -79,7 +80,7 @@ data class CompatibilityRules(
 )
 
 enum class Fit(val label: String) {
-    TESTED("Tested on this model"),
+    TESTED("Played on this model"),
     MEETS("Meets the port's requirements"),
     LIMITED("May not work on this device"),
     UNKNOWN("Not known if it runs on this device"),
@@ -124,13 +125,16 @@ object CompatibilityResolver {
             graphics("Vulkan", port.vulkan, device.vulkan, certain, source)
         }
         // Games PortHub builds itself: what its own tools and the game's engine need.
-        val built = recipe.ownApp
+        val built = recipe.ownApp || recipe.unity != null || recipe.macos != null || recipe.godot != null
         if (built) {
             known = true
             if ("arm64-v8a" !in device.abis) blocks += "PortHub builds this game with tools for 64-bit ARM devices. This one is ${cpuName(device.abis.firstOrNull().orEmpty())}."
             else recipe.unity?.player?.abi?.let { abi ->
-                if (abi !in device.abis) blocks += "The game's engine is ${cpuName(abi)} code, which this device can't run."
+                if (abi !in device.abis) blocks +=
+                    if (abi == "armeabi-v7a") "This game runs on a 32-bit engine, and Android on this device only runs 64-bit apps."
+                    else "The game's engine is ${cpuName(abi)} code, which this device can't run."
             }
+            if (recipe.godot != null) graphics("Vulkan", "1.0", device.vulkan, certain = true, source = "")
             if (!recipe.unity?.gles3.isNullOrEmpty()) graphics("OpenGL ES", "3.0", device.gles, certain = true, source = "")
             if (recipe.keepDriving != null) {
                 if (device.sdk < 31) blocks += "Keep Driving's Box64 runner needs Android 12 or later. This device has Android ${androidName(device.sdk)}."
@@ -145,6 +149,14 @@ object CompatibilityResolver {
             val source = if (n.tested) "" else " (says the port's page)"
             graphics("Vulkan", n.vulkan, device.vulkan, n.tested, source)
             graphics("OpenGL ES", n.gles, device.gles, n.tested, source)
+            if (n.gpu != null) {
+                known = true
+                val chip = device.gpu
+                if (chip == null) unknown = true
+                else if (!chip.contains(n.gpu, ignoreCase = true)) {
+                    advice += "Its author made it for ${n.gpu} graphics chips. This device has $chip."
+                }
+            }
             if (n.cpu != null) {
                 known = true
                 if (device.cpuFeatures.isEmpty()) unknown = true
@@ -159,7 +171,8 @@ object CompatibilityResolver {
         val fit = when {
             blocks.isNotEmpty() -> Fit.BLOCKED
             advice.isNotEmpty() -> Fit.LIMITED
-            rules.tested.any { it.recipe == recipe.id && it.model.equals(device.model, ignoreCase = true) } -> Fit.TESTED
+            // The tests were with the recipe's own player.
+            recipe.unity?.runtime == null && rules.tested.any { it.recipe == recipe.id && it.model.equals(device.model, ignoreCase = true) } -> Fit.TESTED
             known && !unknown -> Fit.MEETS
             else -> Fit.UNKNOWN
         }

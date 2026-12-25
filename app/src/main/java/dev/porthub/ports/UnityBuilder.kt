@@ -65,15 +65,18 @@ class UnityBuilder(
     private val mono64Runtime6000 get() = File(context.applicationInfo.nativeLibraryDir, "libmonobdwgc-6000.so")
     private val mono64PosixHelper get() = File(context.applicationInfo.nativeLibraryDir, "libMonoPosixHelper.so")
     private val mono64Native get() = File(context.applicationInfo.nativeLibraryDir, "libmono-native.so")
-    /** Native getters onto the canonical virtual Xbox pad (dev.porthub.touch.VirtualXboxPad), for the managed pad shims. */
-    private val virtPadLib get() = File(context.applicationInfo.nativeLibraryDir, "libporthub_virtpad.so")
     private val fmodShim get() = File(context.applicationInfo.nativeLibraryDir, "libfmodshim.so")
     /** Proxy Vulkan de PortHub, sus hooks de AdrenoTools y el cargador JNI, para [UnitySpec.drivers]. */
     private val vkProxy get() = File(context.applicationInfo.nativeLibraryDir, "libporthub_vkproxy.so")
     private val vkLoader get() = File(context.applicationInfo.nativeLibraryDir, "libporthub_vkloader.so")
     private val vkHookImpl get() = File(context.applicationInfo.nativeLibraryDir, "libhook_impl.so")
     private val vkHookMain get() = File(context.applicationInfo.nativeLibraryDir, "libmain_hook.so")
-    private val fmod = FmodFiles(context)
+    /** The runtime for [UnityPlayerSpec.mono64] (tools/unity-runner/mono64): the name each library has in the game's app, and in PortHub. */
+    private val mono64Libs get() = mapOf(
+        "libil2cpp.so" to "libporthub_mono64.so", "libmonoboehm-2.0.so" to "libporthub_monoboehm.so", "libmono-native.so" to "libporthub_mononative.so",
+        "libMonoPosixHelper.so" to "libporthub_monoposix.so",
+    ).mapValues { File(context.applicationInfo.nativeLibraryDir, it.value) }
+    private val fmod = RemoteLibs(context, "fmod", FMOD)
 
     /** Where the game reads its bundles: Internal storage/PortHub/<folder>/StreamingAssets. */
     fun streamingDir(folder: String) = File(placer.sharedRoot(), "PortHub/$folder/StreamingAssets")
@@ -101,18 +104,19 @@ class UnityBuilder(
 
     /**
      * [unchanged]: whether a file of the download is the same in the build this game's app was last made from; the copy
-     * of one that isn't is replaced even when its size and date look right.
+     * of one that isn't is replaced even when its size and date look right. [fromSteam]: it isn't GOG's or Epic's copy, which don't need Steam.
      */
     suspend fun build(
-        recipe: Recipe, download: File, folder: String, unchanged: (File) -> Boolean = { true }, progress: (Float?, String) -> Unit,
-        buildKey: String = "",
+        recipe: Recipe, download: File, folder: String, unchanged: (File) -> Boolean = { true }, fromSteam: Boolean = true,
+        progress: (Float?, String) -> Unit, buildKey: String = "",
     ): File {
         recipe.unity?.validate()
         return if (recipe.unity?.mono64 != null) buildMono64(recipe, download, folder, unchanged, progress, buildKey)
-        else if (recipe.unity?.il2cpp != null) buildIl2cpp(recipe, download, folder, unchanged, progress) else withContext(Dispatchers.IO) {
+        else if (recipe.unity?.il2cpp != null) buildIl2cpp(recipe, download, folder, unchanged, fromSteam, progress) else withContext(Dispatchers.IO) {
             val spec = requireNotNull(recipe.unity)
             check(tool.exists()) { "This PortHub build doesn't include the Unity tools (arm64 devices only)" }
             if (spec.gles3.isNotEmpty()) check(shaderTool.exists()) { "This PortHub build doesn't include the shader translator" }
+            if (spec.player.mono64) check(mono64Libs.values.all { it.exists() }) { "This PortHub build doesn't include the 64-bit Mono" }
             val player = playerFiles.ensure(spec.player, progress)
             val libs = spec.classLibs?.let { classLibs.ensure(it, progress) }
             val game = findDataDir(download, spec.dataDir) ?: error("${spec.dataDir} not found in the download")
@@ -143,7 +147,6 @@ class UnityBuilder(
                 put("PATCH_PERSISTENT", saves.path)
                 if (spec.akplayer) put("PATCH_AKPLAYER", assetFile("PortHub.AkPlayer.dll").path)
                 if (spec.androidInput || File(game, "Managed/Unity.InputSystem.dll").isFile) put("PATCH_ANDROID_INPUT", assetFile("PortHub.AndroidInput.dll").path)
-                if (recipe.touch) put("PATCH_VIRTPAD", "1")
                 if (spec.replace.isNotEmpty()) put("PATCH_REPLACE", spec.replace.joinToString(",") { assetFile(it).path })
                 if (spec.dataPathInShared) put("PATCH_DATAPATH", streaming.parentFile!!.path)
                 spec.frameRate?.let { put("PATCH_FPS", it.toString()) }
@@ -160,20 +163,22 @@ class UnityBuilder(
                 convertShaders(gles3Files(data, spec.gles3), File(work, "shaders"), "Converting the game's shaders", progress)
             }
             val engine = spec.player.libs.associate { File(it).name to File(player, it) }.toMutableMap()
-            if (recipe.touch) {
-                check(virtPadLib.exists()) { "This PortHub build doesn't include libporthub_virtpad.so (arm64 devices only)" }
-                engine["libporthub_virtpad.so"] = virtPadLib
-            }
             if (spec.player.patchLibunity) {
                 val libunity = File(work, "libunity.so")
-                run("libunity", File(player, LIBS + "libunity.so").path, libunity.path)
+                run("libunity", engine.getValue("libunity.so").path, libunity.path)
                 engine["libunity.so"] = libunity
+            }
+            if (spec.player.mono64) {
+                engine += mono64Libs
+                // The player unpacks the Managed folder when this changes; without it, on every start.
+                File(assets, "bin/Data/unity_app_guid").writeText(java.util.UUID.randomUUID().toString())
             }
 
             val fresh = if (spec.streaming) copyStreaming(game, streaming, spec, unchanged, progress) else emptyList()
             if (spec.gles3Bundles) {
                 val bundles = fresh.filter(::isBundle)
                 if (bundles.isNotEmpty()) convertShaders(bundles, File(work, "shaders"), "Converting the game's bundles", progress)
+                settleTimes(bundles)
                 markConverted(streaming, game, bundles)
             }
 
@@ -263,7 +268,6 @@ class UnityBuilder(
         val tools = buildList {
             add(bridge); add(runtime); add(tool); add(pmuTool)
             addAll(runtimeExtras)
-            if (recipe.touch) add(virtPadLib)
             if (mono.fmod) add(fmodShim)
             if (patcher != null) add(patcher)
             addAll(vkFiles(spec))
@@ -513,8 +517,7 @@ class UnityBuilder(
                     // así que se redirige a la carpeta del juego en almacenamiento compartido.
                     if (spec.dataPathInShared) put("PATCH_DATAPATH", streaming.parentFile!!.path)
                     if (spec.androidInput || File(appManaged, "Unity.InputSystem.dll").isFile) put("PATCH_ANDROID_INPUT", assetFile("PortHub.AndroidInput.dll").path)
-                    if (recipe.touch) put("PATCH_VIRTPAD", "1")
-                    if (spec.replace.isNotEmpty()) put("PATCH_REPLACE", spec.replace.joinToString(",") { assetFile(it).path })
+                        if (spec.replace.isNotEmpty()) put("PATCH_REPLACE", spec.replace.joinToString(",") { assetFile(it).path })
                     spec.frameRate?.let { put("PATCH_FPS", it.toString()) }
                     if (spec.resolutions.isNotEmpty()) put("PATCH_RESOLUTIONS", spec.resolutions.joinToString(","))
                     if (spec.noPadKeyboardKeys) put("PATCH_PADKEYS", "1")
@@ -628,7 +631,6 @@ class UnityBuilder(
                 engine["libmonobdwgc-2.0.so"] = runtime
                 for (f in runtimeExtras) engine[f.name] = f
                 if (mono.fmod) engine["libfmodshim.so"] = fmodShim
-                if (recipe.touch) engine["libporthub_virtpad.so"] = virtPadLib
                 if (spec.drivers) {
                     engine["libvulkan.so"] = vkProxy
                     engine["libhook_impl.so"] = vkHookImpl
@@ -689,7 +691,7 @@ class UnityBuilder(
      *  4. builds the APK: PortHub's template, the IL2CPP player's classes and engine, the loader as libil2cpp.so and,
      *     for FMOD games, FMOD's libraries; signed like the other game apps.
      */
-    private suspend fun buildIl2cpp(recipe: Recipe, download: File, folder: String, unchanged: (File) -> Boolean, progress: (Float?, String) -> Unit): File =
+    private suspend fun buildIl2cpp(recipe: Recipe, download: File, folder: String, unchanged: (File) -> Boolean, fromSteam: Boolean, progress: (Float?, String) -> Unit): File =
         withContext(Dispatchers.IO) {
             val spec = requireNotNull(recipe.unity)
             val il = requireNotNull(spec.il2cpp)
@@ -734,7 +736,7 @@ class UnityBuilder(
                     append("persistent=${saves.path}\n")
                     // IL2CPP: algunos juegos guardan en Application.dataPath/save (SIGNALIS); se redirige a la carpeta compartida.
                     if (spec.dataPathInShared) append("dataPath=${streaming.parentFile!!.path}\n")
-                    if (il.steamId) steamId()?.let { append("steamid=$it\n") }
+                    if (il.steamId && fromSteam) steamId()?.let { append("steamid=$it\n") }
                     il.computeBuffers?.let { append("computeBuffers=$it\n") }
                     il.patch?.let { append("patch=$it\n") }
                 })
@@ -752,7 +754,8 @@ class UnityBuilder(
                     "settings=fps\n" +
                     (if (fmodLibs.isNotEmpty()) "fmod=on\n" else "") + (if (il.hatDpad) "hatDpad=on\n" else "") +
                     (if (recipe.touch) "touch=on\n" else "") +
-                    (if (spec.noPadFallbackKeys) "padFallback=off\n" else "") + prefsLine(spec)
+                    (if (spec.noPadFallbackKeys) "padFallback=off\n" else "") + prefsLine(spec) +
+                    recipe.steamCheck?.takeIf { fromSteam }?.let { "steamApp=$it\n" }.orEmpty()
                 val unsigned = File(work, "unsigned.apk")
                 assemble(unsigned, recipe, spec, assets, dex, icon, props, engine)
                 progress(null, "Signing the game's app")
@@ -873,6 +876,16 @@ class UnityBuilder(
         return lines.drop(1).mapNotNull { l -> l.split('\t').takeIf { it.size == 3 }?.let { it[0] to "${it[1]}\t${it[2]}" } }.toMap()
     }
 
+    /**
+     * Gives converted bundles a time of their own. The converter replaces each file by renaming, and on some devices (AYN
+     * Thor, Android 13) shared storage then shows the replaced file's time as soon as the new one is read. The engine takes that for a file
+     * changed while open and refuses the bundle until the game's next start.
+     */
+    private fun settleTimes(files: List<File>) {
+        val now = System.currentTimeMillis()
+        for (f in files) f.setLastModified(now)
+    }
+
     private fun stamp(f: File) = "${f.length()}\t${f.lastModified()}"
 
     private fun markConverted(dest: File, game: File, converted: List<File>) {
@@ -952,7 +965,6 @@ class UnityBuilder(
             "inlineTextures=${!mono.noInlineTextures}",
             "verify=${!mono.noVerify}",
             "tool=${tool.length()}",
-            "virtpad=${if (recipe.touch) virtPadLib.length() else 0}",
             "mono64=${bridge.length()}",
             "runtime=${runtime.length()}",
             if (unity6) "runtimeExtras=${mono64PosixHelper.length()}:${mono64Native.length()}" else null,
@@ -1126,6 +1138,7 @@ class UnityBuilder(
         out: File, recipe: Recipe, spec: UnitySpec, assets: File, dex: File, icon: ByteArray?, properties: String, libs: Map<String, File>,
         dirs: List<String> = listOf("bin", "aa"), skipManaged: Boolean = false, extraAssets: Map<String, ByteArray> = emptyMap(),
     ) {
+        roomToBuild(assets.walkTopDown().filter { it.isFile }.sumOf { it.length() }, out.parentFile!!.usableSpace)?.let { throw java.io.IOException(it) }
         val counter = CountingStream(BufferedOutputStream(out.outputStream(), 1 shl 16))
         ZipOutputStream(counter).use { zip ->
             fun put(name: String, bytes: ByteArray, store: Boolean) {
@@ -1168,11 +1181,17 @@ class UnityBuilder(
                 }
             }
             // Read by the template's GameActivity (where the saves folder is).
-            put("assets/porthub.properties", (properties.trimEnd('\n') + "\n" + hostProperties()).toByteArray(Charsets.UTF_8), store = false)
+            put("assets/porthub.properties", (properties.trimEnd('\n') + "\n" + PortBridge.saveProperty(recipe, placer.savesDir(recipe)) + hostProperties() +
+                (if (recipe.touch) "touch=on\n" else "")).toByteArray(Charsets.UTF_8), store = false)
+            if (recipe.touch) put("lib/${spec.player.abi}/$TOUCH_LIB", context.assets.open("unity/pad/${spec.player.abi}/$TOUCH_LIB").use { it.readBytes() }, store = false)
             // Large binaries (dex/native libs): fastest deflate saves build CPU and heat on the phone.
             zip.setLevel(Deflater.BEST_SPEED)
             putFile("classes2.dex", dex, store = false)
-            for ((name, f) in libs) putFile("lib/${spec.player.abi}/$name", f, store = false)
+            for ((name, f) in libs) {
+                val bytes = f.readBytes()
+                NativeLibs.check(name, bytes, spec.player.abi)
+                put("lib/${spec.player.abi}/$name", bytes, store = false)
+            }
             // assets/bin: the engine's data; assets/aa: Addressables bundles (IL2CPP games), read in place, so stored.
             // Mono64 games pass dirs=listOf("bin"): their converted StreamingAssets live in shared storage.
             for (dir in dirs) for (f in File(assets, dir).walkTopDown().filter { it.isFile }) {
@@ -1195,6 +1214,7 @@ class UnityBuilder(
                 zip.closeEntry()
             }
         }
+        assets.deleteRecursively()
     }
 
     /** Makes [e] a stored entry whose data starts on a 4-byte boundary (padding goes in the extra field). */
@@ -1304,6 +1324,40 @@ class UnityBuilder(
             .sign()
     }
 
+    /** Writes [apk], an app PortHub made, to [out] with [code] as its version, signed again: Android won't replace an app with an older version. */
+    suspend fun withVersion(apk: File, out: File, code: Int, progress: (Float?) -> Unit) = withContext(Dispatchers.IO) {
+        val unsigned = File(out.path + ".unsigned")
+        try {
+            val counter = CountingStream(BufferedOutputStream(unsigned.outputStream(), 1 shl 16))
+            java.util.zip.ZipFile(apk).use { src ->
+                val total = apk.length().coerceAtLeast(1)
+                var last = 0
+                ZipOutputStream(counter).use { zip ->
+                    for (e in src.entries()) {
+                        coroutineContext.ensureActive()
+                        if (e.isDirectory || e.name.startsWith("META-INF/")) continue
+                        val copy = ZipEntry(e.name)
+                        if (e.name == "AndroidManifest.xml") {
+                            val bytes = ResStrings.setVersionCode(src.getInputStream(e).use { it.readBytes() }, code)
+                            zip.putNextEntry(copy); zip.write(bytes)
+                        } else {
+                            if (e.method == ZipEntry.STORED) storedEntry(copy, e.size, e.crc, counter.count, e.name)
+                            zip.putNextEntry(copy)
+                            src.getInputStream(e).use { it.copyTo(zip, 1 shl 16) }
+                        }
+                        zip.closeEntry()
+                        val now = (counter.count * 100 / total).toInt()
+                        if (now != last) { last = now; progress((counter.count.toFloat() / total).coerceAtMost(1f)) }
+                    }
+                }
+            }
+            progress(null)
+            sign(unsigned, out)
+        } finally {
+            unsigned.delete()
+        }
+    }
+
     internal class CountingStream(out: OutputStream) : FilterOutputStream(out) {
         var count = 0L
         override fun write(b: Int) { out.write(b); count++ }
@@ -1311,17 +1365,27 @@ class UnityBuilder(
     }
 
     companion object {
-        private const val LIBS = "Variations/mono/Release/Libs/armeabi-v7a/"
+        const val FMOD = "Downloading the FMOD sound engine"
         /** Largest data zip: tested with Unity 5.3's player up to 2.1 GB, and well clear of the zip format's 4 GB. */
         private const val ZIP_LIMIT = 2_000_000_000L
         /** Names the bundle converter in .porthub-converted; raise it when the conversion changes, so bundles are converted again. */
         private const val CONVERTER = "gles3 1"
         private const val KEY_ALIAS = "porthub-game-signing"
+        /** Gives a game the touch controls as a controller (tools/bridge/pad). */
+        private const val TOUCH_LIB = "libporthub_pad.so"
+
         /** The template APK's placeholder package name and title (tools/unity-runner/template). */
         const val TEMPLATE_PACKAGE = "dev.porthub.unity.template"
         const val TEMPLATE_TITLE = "PortHub game title placeholder"
 
         /** Minutes since 1970: each build of a game app gets a higher versionCode than the last. */
+        /** Why an app with [bytes] of game data can't be put together with [free] bytes left; null when it can. */
+        internal fun roomToBuild(bytes: Long, free: Long): String? {
+            val need = bytes + dev.porthub.work.Space.MARGIN
+            return if (free >= need) null else "It needs ${dev.porthub.work.Space.size(need)} of internal storage, and " +
+                "${dev.porthub.work.Space.size(free)} is free. Free up some space and continue. What's downloaded is kept."
+        }
+
         private fun buildVersionCode(): Int = (System.currentTimeMillis() / 60_000).toInt()
     }
 

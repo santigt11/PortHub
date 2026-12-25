@@ -7,6 +7,7 @@ import androidx.compose.foundation.focusable
 import androidx.compose.foundation.layout.Row
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.ui.Alignment
@@ -23,6 +24,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
@@ -31,6 +33,7 @@ import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.Modifier
@@ -57,14 +60,26 @@ internal object PanelColors {
 internal val PanelItemShape = Corner
 
 @Composable
-internal fun PanelDialog(onDismiss: () -> Unit, content: @Composable ColumnScope.() -> Unit) =
-    Dialog(onDismiss, DialogProperties(usePlatformDefaultWidth = false)) { PanelBody(content) }
+internal fun PanelDialog(onDismiss: () -> Unit, scroll: ScrollState = rememberScrollState(), bottom: Boolean = false, scrolls: Boolean = true, content: @Composable ColumnScope.() -> Unit) {
+    val keys = byKeys()
+    val opened = androidx.compose.runtime.remember { keys() }
+    Dialog(onDismiss, DialogProperties(usePlatformDefaultWidth = false)) {
+        // Upright, a question that belongs to the page comes up from the bottom, near the thumb.
+        val upright = androidx.compose.ui.platform.LocalConfiguration.current.let { it.screenHeightDp > it.screenWidthDp }
+        val window = (androidx.compose.ui.platform.LocalView.current.parent as? androidx.compose.ui.window.DialogWindowProvider)?.window
+        SideEffect { if (bottom) window?.setGravity(if (upright) android.view.Gravity.BOTTOM else android.view.Gravity.CENTER) }
+        CompositionLocalProvider(LocalByKeys provides opened) {
+            WakeFocus()
+            PanelBody(scroll, scrolls, content)
+        }
+    }
+}
 
 @Composable
-internal fun PanelBody(content: @Composable ColumnScope.() -> Unit) = CompositionLocalProvider(LocalContentColor provides Color.White) {
+internal fun PanelBody(scroll: ScrollState = rememberScrollState(), scrolls: Boolean = true, content: @Composable ColumnScope.() -> Unit) = CompositionLocalProvider(LocalContentColor provides Color.White) {
     Column(
         Modifier.padding(16.dp).widthIn(max = 560.dp).fillMaxWidth().background(PanelColors.panel, RoundedCornerShape(18.dp))
-            .verticalScroll(rememberScrollState()).padding(20.dp),
+            .then(if (scrolls) Modifier.verticalScroll(scroll) else Modifier).padding(20.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp), content = content,
     )
 }
@@ -119,6 +134,13 @@ internal fun PrimaryButton(label: String, modifier: Modifier = Modifier, enabled
     Text(label, textAlign = TextAlign.Center, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
 }
 
+/** The other thing to do beside a [PrimaryButton]. */
+@Composable
+internal fun SecondaryButton(label: String, modifier: Modifier = Modifier, enabled: Boolean = true, onClick: () -> Unit) = OutlinedButton(
+    onClick, modifier.fillMaxWidth().heightIn(min = Dim.primary).focusRing(RoundedCornerShape(14.dp)).padding(4.dp), enabled = enabled, shape = RoundedCornerShape(10.dp),
+    contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
+) { Text(label, textAlign = TextAlign.Center, style = MaterialTheme.typography.titleMedium, color = if (enabled) Color.White else Color.White.copy(alpha = 0.38f)) }
+
 /** A small heading in capitals over a group. */
 @Composable
 internal fun GroupLabel(text: String, modifier: Modifier = Modifier) =
@@ -135,24 +157,24 @@ internal fun RowCard(rows: List<@Composable () -> Unit>) = Column(Modifier.fillM
 
 /** An icon, a name with a line below, and an arrow. [later]: why it can't be used yet; the row is greyed out but the D-pad still reaches it. */
 @Composable
-internal fun IconRow(icon: ImageVector, label: String, under: String, modifier: Modifier = Modifier, tint: Color = Color.White, later: String? = null, onClick: () -> Unit) = Row(
+internal fun IconRow(icon: ImageVector, label: String, under: String?, modifier: Modifier = Modifier, tint: Color = Color.White, later: String? = null, onClick: () -> Unit) = Row(
     modifier.fillMaxWidth().focusRing(Corner).clip(Corner)
         .then(if (later == null) Modifier.clickable(role = Role.Button, onClick = onClick) else Modifier.focusable().semantics(mergeDescendants = true) { disabled() })
         .heightIn(min = Dim.row).padding(horizontal = 10.dp, vertical = 9.dp),
-    horizontalArrangement = Arrangement.spacedBy(12.dp),
+    horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = if (later == null && under == null) Alignment.CenterVertically else Alignment.Top,
 ) {
     val faded = if (later == null) 1f else 0.4f
     Icon(icon, null, Modifier.padding(top = 1.dp).size(20.dp), tint = tint.copy(alpha = faded))
     Column(Modifier.weight(1f)) {
         Text(label, color = Color.White.copy(alpha = faded), fontWeight = FontWeight.SemiBold)
-        Text(later ?: under, style = MaterialTheme.typography.bodyMedium, color = PanelColors.subtle.copy(alpha = if (later == null) 1f else 0.6f))
+        (later ?: under)?.let { Text(it, style = MaterialTheme.typography.bodyMedium, color = PanelColors.subtle.copy(alpha = if (later == null) 1f else 0.6f)) }
     }
     if (later == null) Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, null, tint = PanelColors.subtle)
 }
 
 /** "2 installed  >" */
 @Composable
-internal fun LinkText(label: String, modifier: Modifier = Modifier, arrow: Boolean = true, color: Color = MaterialTheme.colorScheme.primary, onClick: () -> Unit) = Row(
+internal fun LinkText(label: String, modifier: Modifier = Modifier, arrow: Boolean = true, color: Color = Color.White, onClick: () -> Unit) = Row(
     modifier.focusRing(Corner).clip(Corner).clickable(role = Role.Button, onClick = onClick).heightIn(min = Dim.touch).padding(horizontal = 8.dp),
     verticalAlignment = Alignment.CenterVertically,
 ) {

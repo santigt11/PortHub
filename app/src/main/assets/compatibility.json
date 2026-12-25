@@ -33,6 +33,11 @@
    "recipe": "classic-core-doom3-bfg",
    "gles": "3.2",
    "evidence": "the port's 4.3.0 release notes (its README still says 3.0); its APK doesn't declare it"
+  },
+  {
+   "recipe": "batman-arkham-city",
+   "gpu": "Adreno",
+   "evidence": "the port's README (v0.2.1); plays on the Retroid Pocket 5 (Adreno 650)"
   }
  ],
  "issues": [
@@ -44,6 +49,16 @@
   }
  ],
  "tested": [
+  {
+   "recipe": "monomoon-godot",
+   "model": "Retroid Pocket 5",
+   "date": "2026-12-24"
+  },
+  {
+   "recipe": "monomoon-godot",
+   "model": "AYN Thor",
+   "date": "2026-12-24"
+  },
   {
    "recipe": "darkwood-unity",
    "model": "Retroid Pocket 5",
@@ -93,9 +108,109 @@
    "recipe": "celeste-android",
    "model": "Retroid Pocket 5",
    "date": "2026-12-09"
+  },
+  {
+   "recipe": "batman-arkham-city",
+   "model": "Retroid Pocket 5",
+   "date": "2026-12-25"
+  },
+  {
+   "recipe": "12-is-better-than-6-butterscotch",
+   "model": "Retroid Pocket 5",
+   "date": "2026-12-25"
+  },
+  {
+   "recipe": "risk-of-rain-butterscotch",
+   "model": "Retroid Pocket 5",
+   "date": "2026-12-25"
+  },
+  {
+   "recipe": "deadbolt-butterscotch",
+   "model": "Retroid Pocket 5",
+   "date": "2026-12-25"
+  },
+  {
+   "recipe": "outhold-godot",
+   "model": "Retroid Pocket 5",
+   "date": "2026-12-25"
+  },
+  {
+   "recipe": "ballionaire-godot",
+   "model": "Retroid Pocket 5",
+   "date": "2026-12-25"
+  },
+  {
+   "recipe": "arctic-eggs-godot",
+   "model": "Retroid Pocket 5",
+   "date": "2026-12-25"
+  },
+  {
+   "recipe": "magic-archery-godot",
+   "model": "Retroid Pocket 5",
+   "date": "2026-12-25"
+  },
+  {
+   "recipe": "black-hole-godot",
+   "model": "Retroid Pocket 5",
+   "date": "2026-12-25"
+  },
+  {
+   "recipe": "digseum-godot",
+   "model": "Retroid Pocket 5",
+   "date": "2026-12-24"
+  },
+  {
+   "recipe": "digseum-godot",
+   "model": "AYN Thor",
+   "date": "2026-12-24"
+  },
+  {
+   "recipe": "nodebuster-godot",
+   "model": "Retroid Pocket 5",
+   "date": "2026-12-24"
+  },
+  {
+   "recipe": "nodebuster-godot",
+   "model": "AYN Thor",
+   "date": "2026-12-24"
+  },
+  {
+   "recipe": "funi-raccoon-game-godot",
+   "model": "Retroid Pocket 5",
+   "date": "2026-12-24"
+  },
+  {
+   "recipe": "funi-raccoon-game-godot",
+   "model": "AYN Thor",
+   "date": "2026-12-24"
+  },
+  {
+   "recipe": "undertale-butterscotch",
+   "model": "AYN Thor",
+   "date": "2026-12-24"
+  },
+  {
+   "recipe": "deltarune-butterscotch",
+   "model": "Retroid Pocket 5",
+   "date": "2026-12-24"
+  },
+  {
+   "recipe": "boneraiser-minions-butterscotch",
+   "model": "Retroid Pocket 5",
+   "date": "2026-12-24"
   }
  ],
  "ports": {
+  "12-is-better-than-6-butterscotch": {
+   "release": "porthub-6",
+   "apk": "butterscotch-porthub.apk",
+   "abis": [
+    "arm64-v8a",
+    "armeabi-v7a",
+    "x86_64"
+   ],
+   "minSdk": 24
+  },
   "2s2h-mm": {
    "release": "v1.1.2P1",
    "apk": "2s2h.apk",
@@ -158,6 +273,15 @@
    "minSdk": 26,
    "gles": "3.0"
   },
+  "batman-arkham-city": {
+   "release": "v0.2.1",
+   "apk": "batman-arkham-city-0.2.1.apk",
+   "abis": [
+    "arm64-v8a"
+   ],
+   "minSdk": 30,
+   "gles": "3.2"
+  },
   "bioshock-classic-gog": {
    "release": "v1.0-release",
    "apk": "bioshock-v-1.0-release-62e87d08.apk",
@@ -168,7 +292,7 @@
    "gles": "3.2"
   },
   "boneraiser-minions-butterscotch": {
-   "release": "porthub-3",
+   "release": "porthub-6",
    "apk": "butterscotch-porthub.apk",
    "abis": [
     "arm64-v8a",
@@ -176,16 +300,6 @@
     "x86_64"
    ],
    "minSdk": 24
-  },
-  "buckshot-roulette-mobile": {
-   "release": "v1.0.0",
-   "apk": "Buckshot-Android-cb875a113b6b9a6c685a813f5cba865165f4dfca.apk",
-   "abis": [
-    "arm64-v8a"
-   ],
-   "minSdk": 21,
-   "gles": "3.0",
-   "vulkan": "1.0"
   },
   "callofrecomp": {
    "release": "v0.2.4",
@@ -248,6 +362,26 @@
     "x86"
    ],
    "minSdk": 21
+  },
+  "deadbolt-butterscotch": {
+   "release": "porthub-6",
+   "apk": "butterscotch-porthub.apk",
+   "abis": [
+    "arm64-v8a",
+    "armeabi-v7a",
+    "x86_64"
+   ],
+   "minSdk": 24
+  },
+  "deltarune-butterscotch": {
+   "release": "porthub-6",
+   "apk": "butterscotch-porthub.apk",
+   "abis": [
+    "arm64-v8a",
+    "armeabi-v7a",
+    "x86_64"
+   ],
+   "minSdk": 24
   },
   "dk64-recomp": {
    "release": "v1.0.3-android-r7",
@@ -780,6 +914,16 @@
    ],
    "minSdk": 30
   },
+  "risk-of-rain-butterscotch": {
+   "release": "porthub-6",
+   "apk": "butterscotch-porthub.apk",
+   "abis": [
+    "arm64-v8a",
+    "armeabi-v7a",
+    "x86_64"
+   ],
+   "minSdk": 24
+  },
   "rotating-art-celeste": {
    "release": "porthub-15",
    "apk": "rotating-art-launcher-porthub.apk",
@@ -994,6 +1138,16 @@
    "minSdk": 31,
    "gles": "3.2"
   },
+  "undertale-butterscotch": {
+   "release": "porthub-6",
+   "apk": "butterscotch-porthub.apk",
+   "abis": [
+    "arm64-v8a",
+    "armeabi-v7a",
+    "x86_64"
+   ],
+   "minSdk": 24
+  },
   "unreal-gold": {
    "release": "v2.3.1",
    "apk": "Unreal-Android-OUYA.2.3.1.apk",
@@ -1015,7 +1169,7 @@
    "gles": "2.0"
   },
   "va-11-hall-a-butterscotch": {
-   "release": "porthub-3",
+   "release": "porthub-6",
    "apk": "butterscotch-porthub.apk",
    "abis": [
     "arm64-v8a",

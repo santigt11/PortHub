@@ -51,7 +51,7 @@ object StepOverlay {
     fun show(context: Context, portName: String, steps: List<String>) {
         val app = context.applicationContext
         if (steps.isEmpty() || !canShow(app) || !enabled(app)) {
-            android.util.Log.i("StepOverlay", "not shown: steps=${steps.size} canShow=${canShow(app)} enabled=${enabled(app)}")
+            dev.porthub.diagnostics.Log.i("StepOverlay", "not shown: steps=${steps.size} canShow=${canShow(app)} enabled=${enabled(app)}")
             return
         }
         // A short delay so the port's own window is in front first.
@@ -154,6 +154,6 @@ object StepOverlay {
 
         runCatching { wm.addView(card, params) }
             .onSuccess { view = card }
-            .onFailure { android.util.Log.w("StepOverlay", "couldn't show the step card", it) }
+            .onFailure { dev.porthub.diagnostics.Log.w("StepOverlay", "couldn't show the step card", it) }
     }
 }

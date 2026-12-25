@@ -2,5 +2,4 @@
 <resources>
     <!-- PortHub replaces this with the game's title when it builds the game (MacBuilder.TEMPLATE_TITLE). -->
     <string name="app_name">PortHub macOS game title placeholder</string>
-    <string name="storage_needed">This game keeps its files and saves in Internal storage/PortHub. Allow storage access in the app\'s settings, then open it again.</string>
 </resources>

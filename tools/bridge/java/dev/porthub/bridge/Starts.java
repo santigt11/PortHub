@@ -32,6 +32,8 @@ public final class Starts {
 
     /** Call once, right before the engine starts. */
     public static Starts begin(Context c) {
+        // Before the game reads its saves.
+        try { SaveStore saves = saves(c); if (saves != null) saves.recover(); } catch (java.io.IOException | RuntimeException e) { android.util.Log.e("PortHub", "saves", e); }
         File asked = file(c, SAFE);
         long age = System.currentTimeMillis() - asked.lastModified();
         boolean safe = asked.exists() && age >= 0 && age < SAFE_FOR_MS;
@@ -45,6 +47,13 @@ public final class Starts {
         boolean use = driver != null && !safe && !failed;
         file(c, DRIVER_USED).delete();
         write(c, STARTING, use ? driver[0] : "-");
+        StringBuilder with = new StringBuilder(safe ? "safe mode" : "");
+        if (!safe) for (String s : BridgeProvider.SETTINGS) {
+            int v = BridgeProvider.setting(c, s);
+            if (v > 0) with.append(with.length() == 0 ? "" : ", ").append(s).append('=').append(v);
+        }
+        if (use) with.append(with.length() == 0 ? "" : ", ").append("driver ").append(driver[0], 0, 12);
+        Runs.begin(c, with.toString());
         return use ? new Starts(false, folder(c, driver[0]).getPath(), driver[1]) : new Starts(safe, null, null);
     }
 
@@ -91,6 +100,11 @@ public final class Starts {
     }
 
     static File folder(Context c, String id) { return new File(new File(c.getFilesDir(), "porthub_drivers"), id); }
+    /** The save folder PortHub may sync ("syncSaves" in porthub.properties), or null. */
+    static SaveStore saves(Context c) throws java.io.IOException {
+        String root = BridgeProvider.property(c, "syncSaves");
+        return root == null || root.isEmpty() ? null : new SaveStore(new File(root), new File(c.getFilesDir(), "porthub_saves"));
+    }
     static File file(Context c, String name) { return new File(c.getFilesDir(), name); }
 
     static String line(Context c, String name, int n) {

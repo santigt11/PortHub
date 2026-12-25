@@ -1,7 +1,7 @@
 package dev.porthub.steam
 
 import android.content.Context
-import android.util.Log
+import dev.porthub.diagnostics.Log
 import `in`.dragonbra.javasteam.enums.EResult
 import `in`.dragonbra.javasteam.steam.authentication.AuthSessionDetails
 import `in`.dragonbra.javasteam.steam.authentication.IChallengeUrlChanged
@@ -176,6 +176,8 @@ class SteamManager(context: Context, private val scope: CoroutineScope) {
     @Volatile private var wantOnline = false
     @Volatile private var loggedOn = false
 
+    val online: Boolean get() = client.isConnected && loggedOn
+
     /**
      * Waits until the client is connected and logged on (it drops and reconnects on its own now and then).
      * Jobs started while disconnected fail at once with AsyncJobFailedException.
@@ -280,14 +282,14 @@ class SteamManager(context: Context, private val scope: CoroutineScope) {
         }
     }
 
+    /** The account name last signed in with, for keeping it out of reports. */
+    val savedAccount: String? get() = prefs.getString(KEY_ACCOUNT, null)
     val hasSavedLogin: Boolean get() = prefs.getString(KEY_TOKEN, null) != null
 
     /** Resume with the saved refresh token, if any. Called again by Compose after an activity recreation. */
     fun resume() {
-        if (!hasSavedLogin) return
-        // Already connecting, signed in, or in a manual login: rotating the screen must not restart it or call
-        // JavaSteam's connect() a second time while the first connection is still being set up.
-        if (wantOnline) return
+        // Opening PortHub again mustn't sign in anew under a running download or call JavaSteam's connect() twice after rotation.
+        if (!hasSavedLogin || (wantOnline && (loggedOn || pending != null))) return
         begin(Pending.Resume)
     }
 
@@ -660,6 +662,51 @@ class SteamManager(context: Context, private val scope: CoroutineScope) {
         "https://cdn.fastly.steamstatic.com/steamcommunity/public/images/apps/$appId/$hash.ico"
     }.onFailure { Log.w(TAG, "app $appId: no client icon: ${it.message}") }.getOrNull()
 
+    /**
+     * The files of [appId]'s current version as Steam ships them, without downloading the game. Only for somebody who owns it: Steam
+     * gives nobody else a depot's key. Depots it refuses, such as those of an add-on the player doesn't have, are left out.
+     */
+    suspend fun originals(appId: Int, platform: dev.porthub.builds.Platform): dev.porthub.builds.OriginalList? = kotlinx.coroutines.withContext(Dispatchers.IO) {
+        awaitOnline()
+        val token = apps.picsGetAccessTokens(listOf(appId), emptyList()).also { it.timeout = JOB_TIMEOUT_MS }.await().appTokens[appId] ?: 0L
+        val info = productInfo(listOf(PICSRequest(appId, token)), emptyList()).firstNotNullOfOrNull { it.apps[appId] } ?: return@withContext null
+        var kv = appKeyValues(info).let { if (it.children.isEmpty()) appKeyValues(info, byHash(info)) else it }
+        if (kv["depots"] == KeyValue.INVALID && kv.children.size == 1) kv = kv.children[0]
+        val depots = kv["depots"].children.mapNotNull { d ->
+            val id = d.name?.toIntOrNull() ?: return@mapNotNull null
+            val os = d["config"]["oslist"].asString().orEmpty()
+            if (d["depotfromapp"] != KeyValue.INVALID || os.isNotEmpty() && platform.steam !in os.split(',')) return@mapNotNull null
+            val public = d["manifests"]["public"]
+            (public["gid"].asString() ?: public.asString())?.toULongOrNull()?.let { id to it }
+        }.take(MAX_DEPOTS)
+        if (depots.isEmpty()) {
+            Log.w(TAG, "app $appId: no depots to compare with among ${kv["depots"].children.mapNotNull { it.name }}")
+            return@withContext null
+        }
+        val content = client.getHandler(`in`.dragonbra.javasteam.steam.handlers.steamcontent.SteamContent::class.java)!!
+        val servers = content.getServersForSteamPipe(null, null, this).await().filter { it.allowedAppIds.isEmpty() || appId in it.allowedAppIds }.take(3)
+        val files = `in`.dragonbra.javasteam.steam.cdn.Client(client).use { cdn ->
+            depots.flatMap { (depot, gid) ->
+                try {
+                    val key = apps.getDepotDecryptionKey(depot, appId).await().depotKey
+                    val code = content.getManifestRequestCode(depot, appId, gid.toLong(), "public", null, this).await()
+                    var last: Exception? = null
+                    servers.firstNotNullOfOrNull { server ->
+                        try { cdn.downloadManifest(depot, gid.toLong(), code.toULong(), server, key) } catch (e: java.io.IOException) { last = e; null }
+                    }?.files ?: throw last ?: java.io.IOException("Steam named no server")
+                } catch (e: Exception) {
+                    if (e is kotlinx.coroutines.CancellationException && !e.isSteamTimeout()) throw e
+                    Log.w(TAG, "depot $depot of app $appId: no list: ${e.rootMessage()}")
+                    emptyList()
+                }
+            }
+        }.filter { `in`.dragonbra.javasteam.enums.EDepotFileFlag.Directory !in it.flags && it.linkTarget.isNullOrEmpty() }
+        if (files.isEmpty()) null else dev.porthub.builds.OriginalList(
+            dev.porthub.store.Store.STEAM, null,
+            dev.porthub.vault.OriginalLists.byPath(files, { it.fileName }, { f -> dev.porthub.builds.Original(f.totalSize, f.fileHash.joinToString("") { "%02x".format(it) }) }),
+        )
+    }
+
     /** One PICS product-info request that must finish completely, with retries. */
     private suspend fun productInfo(
         appReqs: List<PICSRequest>, pkgReqs: List<PICSRequest>,
@@ -690,10 +737,13 @@ class SteamManager(context: Context, private val scope: CoroutineScope) {
         throw java.io.IOException("Steam $what failed after retries", last)
     }
 
+    /** Where Steam keeps [info]'s data under its hash, for when it answers with the hash alone. */
+    private fun byHash(info: `in`.dragonbra.javasteam.steam.handlers.steamapps.PICSProductInfo): java.net.URI? =
+        info.shaHash?.takeIf { it.size == 20 }?.let { java.net.URI("https://clientconfig.akamai.steamstatic.com/appinfo/${info.id}/sha/${it.joinToString("") { b -> "%02x".format(b) }}.txt.gz") }
+
     /** Big app infos arrive as an HTTP link (gzipped text KeyValues) instead of inline data. */
-    private fun appKeyValues(info: `in`.dragonbra.javasteam.steam.handlers.steamapps.PICSProductInfo): KeyValue {
+    private fun appKeyValues(info: `in`.dragonbra.javasteam.steam.handlers.steamapps.PICSProductInfo, uri: java.net.URI? = info.httpUri): KeyValue {
         val inline = info.keyValues
-        val uri = info.httpUri
         if (uri == null || !(info.isUseHttp || inline.children.isEmpty())) return inline
         return runCatching {
             // Cached by id + sha, so an unchanged app is never fetched twice.
@@ -704,7 +754,9 @@ class SteamManager(context: Context, private val scope: CoroutineScope) {
                 tmp.renameTo(cached)
             }
             val kv = KeyValue()
-            java.util.zip.GZIPInputStream(cached.inputStream()).use { kv.readAsText(it) }
+            // The file ends in a zero byte, which the reader takes for another entry and gives up on.
+            val text = java.util.zip.GZIPInputStream(cached.inputStream()).use { it.readBytes() }
+            kv.readAsText(java.io.ByteArrayInputStream(text, 0, text.indexOfLast { it != 0.toByte() } + 1))
             kv
         }.getOrElse {
             Log.w(TAG, "app ${info.id}: couldn't fetch $uri: ${it.message}")
@@ -749,6 +801,7 @@ class SteamManager(context: Context, private val scope: CoroutineScope) {
         private const val APP_INFO_CHUNK = 40
         private const val APP_INFO_PARALLEL = 2
         private const val JOB_TIMEOUT_MS = 60_000L
+        private const val MAX_DEPOTS = 12
         private val LibraryJson = Json { ignoreUnknownKeys = true }
         private val TOKEN_REJECTED = setOf(
             EResult.InvalidPassword, EResult.AccessDenied, EResult.Expired, EResult.Revoked,

@@ -1,0 +1,9 @@
+# Boneraiser Minions
+AG_Effects.dat	8308866:0884f27fbd7d27e89289
+AG_Music.dat	124926838:1ec537fcf90a78cf5a6f
+Arial Unicode MS Bold.ttf	9902156:9fae44ef5bfac2e846b4
+audiogroup1.dat	8308866:0884f27fbd7d27e89289
+audiogroup2.dat	124926838:1ec537fcf90a78cf5a6f
+data.win	8396012:0efaa6a9bf0c301a1240,8399852:60b0bfd371cd384d70fb,8400236:b3ec1d719f9382e1c1b2
+options.ini	53:5bff640a83c22abdc60c
+translation_reference.csv	234917:4a906a635996c10e8474,233608:2bbafc05b928e9e30e66

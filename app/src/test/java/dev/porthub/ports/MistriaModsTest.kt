@@ -21,7 +21,7 @@ class MistriaModsTest {
     private fun add(name: String, vararg files: Pair<String, String>): List<String> {
         val bytes = ByteArrayOutputStream()
         ZipOutputStream(bytes).use { z -> files.forEach { (path, text) -> z.putNextEntry(ZipEntry(path)); z.write(text.toByteArray()); z.closeEntry() } }
-        return MistriaMods.add(ByteArrayInputStream(bytes.toByteArray()), name, dir)
+        return ModFolder(dir).add(ByteArrayInputStream(bytes.toByteArray()), name)
     }
 
     @Test fun findsModsHoweverTheyWerePacked() {

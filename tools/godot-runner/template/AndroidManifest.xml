@@ -1,0 +1,28 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- PortHub's manifest for a game run on Godot's Android player. Nothing here comes from the game. -->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android" xmlns:tools="http://schemas.android.com/tools">
+    <uses-feature android:glEsVersion="0x00030000" android:required="true" />
+    <!-- The game's files and saves are in PortHub/<game> on shared storage. -->
+    <uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE" />
+    <uses-permission android:name="android.permission.WRITE_EXTERNAL_STORAGE" />
+    <application android:theme="@style/GameTheme" android:icon="@drawable/ic_launcher" android:label="@string/app_name"
+        android:extractNativeLibs="true" android:requestLegacyExternalStorage="true" android:isGame="true" android:allowBackup="false">
+        <activity android:name="dev.porthub.godotrunner.LaunchActivity" android:exported="true"
+            android:screenOrientation="sensorLandscape">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity>
+        <activity android:name="dev.porthub.godotrunner.GameActivity" android:exported="false" android:launchMode="singleTask"
+            android:screenOrientation="sensorLandscape"
+            android:configChanges="mcc|mnc|locale|touchscreen|keyboard|keyboardHidden|navigation|orientation|screenLayout|uiMode|screenSize|smallestScreenSize|fontScale|layoutDirection|density" />
+        <!-- For Google Play's expansion files, which PortHub's games don't have. -->
+        <service android:name="org.godotengine.godot.GodotDownloaderService" tools:node="remove" />
+        <!-- For opening files in other apps, which no game here does. -->
+        <provider android:name="androidx.core.content.FileProvider" android:authorities="dev.porthub.godot.template.fileprovider" tools:node="remove" />
+        <!-- Answers PortHub only (BridgeProvider checks the caller), in its own process so the game isn't loaded for it. -->
+        <provider android:name="dev.porthub.bridge.BridgeProvider" android:authorities="dev.porthub.godot.template.porthub"
+            android:exported="true" android:process=":bridge" />
+    </application>
+</manifest>

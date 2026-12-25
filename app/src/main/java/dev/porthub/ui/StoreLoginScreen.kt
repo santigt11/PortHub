@@ -7,7 +7,7 @@ import android.graphics.Bitmap
 import android.net.Uri
 import android.net.http.SslError
 import android.os.Build
-import android.util.Log
+import dev.porthub.diagnostics.Log
 import android.webkit.CookieManager
 import android.webkit.RenderProcessGoneDetail
 import android.webkit.SslErrorHandler
@@ -150,9 +150,9 @@ fun StoreLoginScreen(store: Store, onDone: () -> Unit) {
         topBar = {
             TopAppBar(
                 title = { Text("Sign in to ${store.label}") },
-                navigationIcon = { IconButton(onClick = onDone) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back") } },
+                navigationIcon = { IconButton(modifier = Modifier.buttonRing(), onClick = onDone) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back") } },
                 actions = {
-                    if (store == Store.GOG && !working) TextButton(onClick = { useBrowser = !useBrowser }) {
+                    if (store == Store.GOG && !working) TextButton(modifier = Modifier.buttonRing(), onClick = { useBrowser = !useBrowser }) {
                         Text(if (useBrowser) "Hide browser steps" else "Use a browser")
                     }
                 },
@@ -235,9 +235,9 @@ private fun BrowserSteps(
         Text(text, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
             OutlinedTextField(pasted, { pasted = it }, singleLine = true, label = { Text(label) }, modifier = Modifier.weight(1f))
-            Button(enabled = enabled && accepts(pasted), onClick = { use(pasted) }) { Text("Use") }
+            Button(modifier = Modifier.buttonRing(), enabled = enabled && accepts(pasted), onClick = { use(pasted) }) { Text("Use") }
         }
-        OutlinedButton(onClick = {
+        OutlinedButton(modifier = Modifier.buttonRing(), onClick = {
             runCatching { ctx.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(loginUrl))) }.onFailure {
                 Toast.makeText(ctx, "No browser found to open ${store.label}.", Toast.LENGTH_LONG).show()
             }
@@ -259,9 +259,9 @@ private fun PageProblem(why: String, onRetry: () -> Unit, onFresh: () -> Unit, o
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            Button(onClick = onRetry) { Text("Try again") }
-            OutlinedButton(onClick = onFresh) { Text("Start fresh") }
-            if (onBrowser != null) OutlinedButton(onClick = onBrowser) { Text("Use a browser") }
+            Button(modifier = Modifier.buttonRing(), onClick = onRetry) { Text("Try again") }
+            OutlinedButton(modifier = Modifier.buttonRing(), onClick = onFresh) { Text("Start fresh") }
+            if (onBrowser != null) OutlinedButton(modifier = Modifier.buttonRing(), onClick = onBrowser) { Text("Use a browser") }
         }
     }
 }

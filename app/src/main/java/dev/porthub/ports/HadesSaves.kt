@@ -5,7 +5,6 @@ import android.net.Uri
 import android.os.Bundle
 import android.os.ParcelFileDescriptor
 import android.provider.OpenableColumns
-import dev.porthub.steam.SteamCloudSaves
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
@@ -15,7 +14,7 @@ import java.io.IOException
 /** The signed runner receives read-only imports and separate write-only snapshots. */
 class HadesSaves(private val ctx: Context, private val bridge: PortBridge, private val certificate: ByteArray?) {
     companion object {
-        private const val APP_ID = 1145360
+        private const val HEADER = 20
         private const val LIMIT = 16 * 1024 * 1024
         private val profile = Regex("""Profile([1-4])\.sav""", RegexOption.IGNORE_CASE)
 
@@ -25,32 +24,42 @@ class HadesSaves(private val ctx: Context, private val bridge: PortBridge, priva
             val number = profile.matchEntire(parts.last())?.groupValues?.get(1) ?: return null
             return "Profile$number.sav"
         }
+
+        /** When the game wrote a save, from its first bytes: "SGB1", a checksum, the version, then seconds since 1970. 0: not known. */
+        internal fun savedAt(header: ByteArray): Long {
+            if (header.size < HEADER || String(header, 0, 4, Charsets.US_ASCII) != "SGB1") return 0
+            val seconds = java.nio.ByteBuffer.wrap(header).order(java.nio.ByteOrder.LITTLE_ENDIAN).getLong(12)
+            return if (seconds in 1_500_000_000L..System.currentTimeMillis() / 1000 + 86_400) seconds * 1000 else 0
+        }
+
+        private fun java.io.InputStream.readNBytesCompat(n: Int): ByteArray {
+            val out = ByteArray(n)
+            var at = 0
+            while (at < n) { val r = read(out, at, n - at); if (r < 0) break; at += r }
+            return out.copyOf(at)
+        }
     }
 
-    suspend fun fromSteam(steam: SteamCloudSaves, progress: (String) -> Unit) =
-        withContext(Dispatchers.IO) {
-            val files = steam.list(APP_ID).mapNotNull { file -> slot(file.path)?.let { it to file } }
-            if (files.isEmpty()) throw IOException("No Hades profiles in Steam Cloud")
-            check(files.distinctBy { it.first }.size == files.size) { "Multiple cloud saves for the same slot" }
-            val dir = java.nio.file.Files.createTempDirectory(ctx.cacheDir.toPath(), "hades-saves").toFile()
-            try {
-                val incoming = files.associate { (name, file) ->
-                    ensureActive()
-                    check(file.size in 32..LIMIT) { "Unexpected size for $name" }
-                    progress("Downloading $name from Steam Cloud")
-                    val dest = File(dir, name)
-                    steam.download(APP_ID, file, dest)
-                    check(dest.length() == file.size.toLong()) { "Incomplete download for $name" }
-                    val digest = java.security.MessageDigest.getInstance("SHA-1").digest(dest.readBytes())
-                    check(digest.contentEquals(file.sha)) { "Steam Cloud checksum mismatch for $name" }
-                    name to dest
-                }
-                ensureActive()
-                transfer("import", incoming)
-            } finally {
-                dir.deleteRecursively()
-            }
+    /** Copies the game's saves into [dir], and nothing else is left there. Throws while the game is open. */
+    suspend fun snapshot(dir: File) = withContext(Dispatchers.IO) {
+        dir.deleteRecursively()
+        java.nio.file.Files.createDirectories(dir.toPath())
+        try {
+            transfer("export", emptyMap()) { File(dir, it) }
+        } catch (e: IOException) {
+            // A new game has none, which is no reason not to get the cloud's.
+            if (e.message?.startsWith("No local saves yet") != true) throw e
         }
+        for (f in dir.listFiles().orEmpty()) f.setLastModified(savedAt(f.inputStream().use { it.readNBytesCompat(HEADER) }))
+    }
+
+    /** Puts [names] from [dir] into the game: all of them, or none. The caller has made the backup. */
+    suspend fun install(dir: File, names: List<String>) = withContext(Dispatchers.IO) {
+        val previous = java.nio.file.Files.createTempDirectory(ctx.cacheDir.toPath(), "hades-previous").toFile()
+        try {
+            transfer("import", names.associateWith { File(dir, it) }) { File(previous, it) }
+        } finally { previous.deleteRecursively() }
+    }
 
     suspend fun restore(uri: Uri) = withContext(Dispatchers.IO) {
         val name = ctx.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)
@@ -102,7 +111,8 @@ class HadesSaves(private val ctx: Context, private val bridge: PortBridge, priva
 
     suspend fun export() = withContext(Dispatchers.IO) { transfer("export", emptyMap()) }
 
-    private fun transfer(method: String, files: Map<String, File>): String {
+    /** [copyTo]: where the runner writes its copy of each slot; by default where the player finds it in Files. */
+    private fun transfer(method: String, files: Map<String, File>, copyTo: ((String) -> File)? = null): String {
         val authority = HadesSetup.PACKAGE + ".saves"
         check(android.os.Build.VERSION.SDK_INT >= 31 && bridge.trusted(HadesSetup.PACKAGE, authority, certificate)) { "Run Set up again to install the Hades save tools" }
         val descriptors = mutableListOf<ParcelFileDescriptor>()
@@ -117,7 +127,7 @@ class HadesSaves(private val ctx: Context, private val bridge: PortBridge, priva
             for (slot in 1..4) {
                 val name = "Profile$slot.sav"
                 if (method != "export" && name !in files) continue
-                val copy = File(root, "${kind}_${stamp}_$name")
+                val copy = copyTo?.invoke(name) ?: File(root, "${kind}_${stamp}_$name")
                 check(copy.createNewFile()) { "Cannot create save copy" }
                 snapshots.add(copy)
                 val fd = ParcelFileDescriptor.open(copy, ParcelFileDescriptor.MODE_WRITE_ONLY)

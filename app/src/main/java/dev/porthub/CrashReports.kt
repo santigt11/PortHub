@@ -4,6 +4,7 @@ import android.app.ActivityManager
 import android.app.ApplicationExitInfo
 import android.content.Context
 import android.os.Build
+import dev.porthub.diagnostics.ReportCleaner
 import java.io.File
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -18,10 +19,27 @@ object CrashReports {
     private const val FILE = "last-crash.txt"
     /** A report not yet copied or dismissed: shown at every launch until the player acts on it. */
     private const val PENDING = "pending-report.txt"
-    /** The most recent report, kept for the accounts screen. */
+    /** The most recent report, kept for Settings. */
     private const val LAST = "last-report.txt"
     private const val PREFS = "crash_reports"
     private const val KEY_SEEN_EXIT = "seen_exit_timestamp"
+
+    private const val KEY_EARLY = "early_crashes"
+    /** A crash this soon after opening counts towards [stuck]. */
+    private const val EARLY_MS = 15_000L
+    private val openedAt = android.os.SystemClock.elapsedRealtime()
+
+    /** The first line of a run: which PortHub and which Android wrote what follows. */
+    fun logStart(context: Context) = dev.porthub.diagnostics.Log.i("PortHub", "opened: " + header(context).trim())
+
+    /** PortHub crashed at least twice in a row just after it opened, so it shouldn't start its usual work before the player says so. */
+    fun stuck(context: Context): Boolean = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getInt(KEY_EARLY, 0) >= 2
+
+    /** Call once the usual work has been running for a while. */
+    suspend fun settled(context: Context) {
+        kotlinx.coroutines.delay(EARLY_MS)
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().remove(KEY_EARLY).apply()
+    }
 
     /** Records an uncaught exception before the default handler ends the process. */
     fun install(context: Context) {
@@ -29,14 +47,20 @@ object CrashReports {
         val previous = Thread.getDefaultUncaughtExceptionHandler()
         Thread.setDefaultUncaughtExceptionHandler { thread, error ->
             if (isRepeatedSteamDisconnect(error)) {
-                android.util.Log.w("CrashReports", "ignored JavaSteam's repeated disconnect event", error)
+                dev.porthub.diagnostics.Log.w("CrashReports", "ignored JavaSteam's repeated disconnect event", error)
                 return@setDefaultUncaughtExceptionHandler
             }
             runCatching {
                 File(app.filesDir, FILE).writeText(
-                    header(app) + "Crash on thread \"${thread.name}\" at ${now()}\n\n" + error.stackTraceToString().take(12_000)
+                    ReportCleaner.clean(header(app) + "Crash on thread \"${thread.name}\" at ${now()}\n\n" + error.stackTraceToString().take(12_000))
                 )
             }
+            runCatching {
+                if (android.os.SystemClock.elapsedRealtime() - openedAt < EARLY_MS) app.getSharedPreferences(PREFS, Context.MODE_PRIVATE).let {
+                    it.edit().putInt(KEY_EARLY, it.getInt(KEY_EARLY, 0) + 1).commit()
+                }
+            }
+            dev.porthub.diagnostics.Log.flush()
             previous?.uncaughtException(thread, error)
         }
     }
@@ -56,7 +80,10 @@ object CrashReports {
      * (and the last one); it stays pending until [dismiss], so a screen rebuild or restart can't lose it.
      */
     fun pending(context: Context): String? {
-        collect(context)?.let { report ->
+        collect(context)?.let { (closedAt, text) ->
+            // What PortHub was doing before it closed; this run's own lines aren't part of it.
+            val log = dev.porthub.diagnostics.Log.tail { it.time <= closedAt + 1_000 }
+            val report = ReportCleaner.clean(text.trimEnd()) + if (log.isEmpty()) "" else dev.porthub.diagnostics.CrashText.LOG + log
             runCatching {
                 File(context.filesDir, PENDING).writeText(report)
                 File(context.filesDir, LAST).writeText(report)
@@ -70,18 +97,19 @@ object CrashReports {
         File(context.filesDir, PENDING).delete()
     }
 
-    /** The most recent report, for copying from the accounts screen; null if PortHub never closed unexpectedly. */
+    /** The most recent report, for copying from Settings; null if PortHub never closed unexpectedly. */
     fun last(context: Context): String? =
         File(context.filesDir, LAST).takeIf { it.exists() }?.let { runCatching { it.readText() }.getOrNull() }
 
-    /** A crash recorded by the handler, or a new exit record from Android; each is read only once. */
-    private fun collect(context: Context): String? {
+    /** When PortHub closed and why: a crash recorded by the handler, or a new exit record from Android; each is read only once. */
+    private fun collect(context: Context): Pair<Long, String>? {
         val file = File(context.filesDir, FILE)
         if (file.exists()) {
             val text = runCatching { file.readText() }.getOrNull()
+            val at = file.lastModified()
             file.delete()
             markExitSeen(context)
-            if (!text.isNullOrBlank()) return text
+            if (!text.isNullOrBlank()) return at to text
         }
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) return null
         val am = context.getSystemService(ActivityManager::class.java) ?: return null
@@ -104,10 +132,13 @@ object CrashReports {
             else -> return null // a normal exit, a user swipe, an update: nothing to report
         }
         val trace = if (exit.reason == ApplicationExitInfo.REASON_ANR || exit.reason == ApplicationExitInfo.REASON_CRASH_NATIVE) {
-            runCatching { exit.traceInputStream?.bufferedReader()?.use { it.readText() } }.getOrNull()?.take(8_000).orEmpty()
+            runCatching { exit.traceInputStream?.use { it.readBytes() } }.getOrNull()?.let { bytes ->
+                if (exit.reason == ApplicationExitInfo.REASON_ANR) String(bytes, Charsets.UTF_8).let { dev.porthub.diagnostics.NativeCrash.mainThread(it) ?: it.take(8_000) }
+                else dev.porthub.diagnostics.NativeCrash.fromTombstone(bytes)?.text()
+            }.orEmpty()
         } else ""
         val pss = if (exit.pss > 0) "Memory (PSS): ${exit.pss / 1024} MB\n" else ""
-        return header(context) + "PortHub $reason at ${format(exit.timestamp)}.\n" +
+        return exit.timestamp to header(context) + "PortHub $reason at ${format(exit.timestamp)}.\n" +
             "Android says: ${exit.description ?: "no details"}\n" + pss + (if (trace.isNotBlank()) "\n$trace" else "")
     }
 

@@ -1,0 +1,38 @@
+{
+  // The report gateway (docs/report-gateway.md). Nothing in this file is secret; see README.md for the two keys.
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "porthub-reports-local",
+  "main": "src/index.js",
+  "compatibility_date": "2026-12-17",
+  "workers_dev": true,
+  "preview_urls": false,
+  "triggers": { "crons": ["*/10 * * * *"] },
+  "d1_databases": [
+    // "local" is never a real database. The trial and the real copy get environments of their own, each with its own database and keys.
+    { "binding": "DB", "database_name": "porthub-reports-local", "database_id": "local", "migrations_dir": "migrations" }
+  ],
+  "vars": { "GITHUB_API": "https://api.github.com", "GITHUB_REPO": "", "GITHUB_APP": "", "GITHUB_INSTALLATION": "" },
+  // Cloudflare's own request log would keep senders' addresses. Only what the service itself writes is logged.
+  "observability": { "enabled": true, "logs": { "enabled": true, "invocation_logs": false }, "traces": { "enabled": false } },
+  "env": {
+    // The real one: npx wrangler deploy --env live. Only at its own address, which is also in PortHub.
+    "live": {
+      "name": "porthub-reports",
+      "workers_dev": false,
+      "routes": [{ "pattern": "reports.needsome.space", "custom_domain": true }],
+      "d1_databases": [
+        { "binding": "DB", "database_name": "porthub-reports", "database_id": "80df847d-c726-44e2-825d-60bb26b120ef", "migrations_dir": "migrations" }
+      ],
+      "vars": { "GITHUB_API": "https://api.github.com", "GITHUB_REPO": "PepePondo/porthub-reports", "GITHUB_APP": "6371049", "GITHUB_INSTALLATION": "196766628" }
+    },
+    // The trial: npx wrangler deploy --env trial
+    "trial": {
+      "name": "porthub-reports-trial",
+      "d1_databases": [
+        // The id comes from "npx wrangler d1 create porthub-reports-trial".
+        { "binding": "DB", "database_name": "porthub-reports-trial", "database_id": "351e97e6-08a5-4313-84d0-1cab8891814c", "migrations_dir": "migrations" }
+      ],
+      "vars": { "GITHUB_API": "https://api.github.com", "GITHUB_REPO": "PepePondo/porthub-reports", "GITHUB_APP": "6371049", "GITHUB_INSTALLATION": "196766628" }
+    }
+  }
+}

@@ -5,12 +5,15 @@ using D = System.Collections.Generic.Dictionary<string, object?>;
 using L = System.Collections.Generic.List<object?>;
 
 /// <summary>
-/// The gles3 command for Unity 2020.3 shaders (layouts-2020.3.json). Same approach as the 2021/2022 path, whose
+/// The gles3 command for Unity 2019.4 and 2020.3 shaders (layouts-2019.4.json, layouts-2020.3.json). Same approach as the 2021/2022 path, whose
 /// reflection, translation and GLSL fix-ups it uses; what differs is 2020.3's layout:
 ///  - blob entries (version 201806140): header (6 ints) | global keywords | local keywords | code | bind channels |
 ///    parameters (the 2021 parameter table without its leading version word);
 ///  - subprograms: m_SubPrograms with m_GlobalKeywordIndices and m_LocalKeywordIndices and a hardware tier, and no
 ///    separate parameter blobs.
+/// 2019.4 has the same blob entries, but no parameters shared by a pass (each subprogram lists its own) and no
+/// per-pass platform list. Its player also wants a fragment program next to each GLES3 vertex program (which holds
+/// both stages), as Unity's own shaders have: an empty entry with the same keywords. Without one it rejects the shader.
 /// </summary>
 static partial class Gles3
 {
@@ -42,6 +45,8 @@ static partial class Gles3
         return new Prog2020(ptype, gk, lk, code, b[p..chEnd], b[chEnd..]);
     }
 
+    static readonly byte[] NoChannels = new byte[8], NoParams = [1, .. new byte[23]];
+
     static byte[] WriteProg2020(int ptype, IEnumerable<string> gk, IEnumerable<string> lk, byte[] code, byte[] channels, byte[] prm)
     {
         var o = new Bytes().I(VERSION_2020, ptype, 0, 0, 0, 0);
@@ -72,6 +77,9 @@ static partial class Gles3
         readonly List<(D pass, List<Combo2020> combos, Dictionary<int, string> names)> passes = new();
         List<byte[]> e4 = new();
         public string Name => (string)Dct(t["m_ParsedForm"])["m_Name"]!;
+
+        static readonly string[] CommonLists = ["m_ConstantBuffers", "m_ConstantBufferBindings", "m_TextureParams"];
+        static D Common(D prog) => prog.TryGetValue("m_CommonParameters", out var c) ? Dct(c) : CommonLists.ToDictionary(k => k, _ => (object?)new L());
 
         static List<D> Subs(D prog) => Lst(prog["m_SubPrograms"]).Select(Dct).ToList();
 
@@ -119,8 +127,8 @@ static partial class Gles3
                         try
                         {
                             foreach (var (blob, common, suffix) in new[] {
-                                         (e4[c.Key.Item1], Dct(pv["m_CommonParameters"]), ".vs"),
-                                         (e4[c.Key.Item2], Dct(pfr["m_CommonParameters"]), ".ps") })
+                                         (e4[c.Key.Item1], Common(pv), ".vs"),
+                                         (e4[c.Key.Item2], Common(pfr), ".ps") })
                             {
                                 var pr = ParseProg2020(blob);
                                 CheckSupported(pr.Code);
@@ -130,6 +138,8 @@ static partial class Gles3
                         }
                         catch (Exception e) when (e is Unsupported or ArgumentException or IndexOutOfRangeException or KeyNotFoundException)
                         {
+                            var why = e is Unsupported ? e.Message : e.GetType().Name;
+                            Reasons[why] = Reasons.GetValueOrDefault(why) + 1;
                             continue;   // struct parameters (GPU instancing), storage buffers, unreadable tables: counted as failed
                         }
                         var hash = PairKey(File.ReadAllBytes(pre + ".vs"), File.ReadAllBytes(pre + ".ps"));
@@ -148,7 +158,7 @@ static partial class Gles3
             var name = (string)pf["m_Name"]!;
             var entries = new List<byte[]>();
             int failed = 0, made = 0;
-            var hashLayout = TypeTree.Element(ShaderJobFind(layout, "m_EditorDataHash"));
+            var hashNode = ShaderJobFind(layout, "m_EditorDataHash");
             foreach (var (p, combos, names) in passes)
             {
                 D pv = Dct(p["progVertex"]), pfr = Dct(p["progFragment"]);
@@ -162,6 +172,8 @@ static partial class Gles3
                     for (int i = 0; i < Math.Min(li.Length, lk.Count); i++) localNames[li[i]] = lk[i];
                 }
                 var subs = new List<D>();
+                bool pairStages = !p.ContainsKey("m_Platforms");   // 2019.4
+                var fSubs = Lst(pfr["m_SubPrograms"]);
                 foreach (var c in combos)
                 {
                     var pre = pairs[c.Key];
@@ -184,20 +196,27 @@ static partial class Gles3
                     sub["m_LocalKeywordIndices"] = lk.Select(k => (object?)(ushort)k).ToList();
                     sub["m_ShaderRequirements"] = I(c.V["m_ShaderRequirements"]) | I(c.F["m_ShaderRequirements"]);
                     sub["m_GpuProgramType"] = (sbyte)GLES3_TYPE;
+                    // 2019.4: the vertex program's own D3D11 parameters; the GLES3 ones are in the blob entry
+                    foreach (var k in sub.Keys.Where(k => sub[k] is L && !k.EndsWith("KeywordIndices")).ToList()) sub[k] = new L();
                     subs.Add(sub);
                     made++;
+                    if (!pairStages) continue;
+                    entries.Add(WriteProg2020(GLES3_TYPE, gk.Select(i => names.GetValueOrDefault(i, "")), lk.Select(i => localNames.GetValueOrDefault(i, "")), [], NoChannels, NoParams));
+                    var frag = new D(sub) { ["m_BlobIndex"] = (uint)(entries.Count - 1), ["m_Channels"] = c.F["m_Channels"] };
+                    fSubs.Add(frag);
                 }
                 if (subs.Count == 0) continue;
                 var vSubs = Lst(pv["m_SubPrograms"]);
                 foreach (var s in subs) vSubs.Add(s);
                 // see the 2021/2022 path: common parameters hold D3D11 constant buffers the GLES3 programs can't take
-                var common = Dct(pv["m_CommonParameters"]);
+                var common = Common(pv);
                 foreach (var k in common.Keys.ToList()) common[k] = new L();
+                if (pairStages) continue;
                 var pp = Lst(p["m_Platforms"]);
                 if (!pp.Any(x => I(x) == GLES3))
                 {
                     p["m_Platforms"] = p["m_Platforms"] is byte[] pb ? [.. pb, (byte)GLES3] : pp.Append((object?)GLES3).ToList();
-                    Lst(p["m_EditorDataHash"]).Add(TypeTree.Default(hashLayout));
+                    Lst(p["m_EditorDataHash"]).Add(TypeTree.Default(TypeTree.Element(hashNode)));
                 }
             }
             if (made == 0) return (0, failed);

@@ -17,8 +17,11 @@ enum class SetupStep(val doing: String) {
     LAUNCH("opening the game"),
 }
 
-/** [INTERRUPTED]: PortHub itself went away (crash, restart, flat battery) while it was running. */
-enum class SetupStatus { RUNNING, INTERRUPTED, STOPPED, DONE }
+/**
+ * [QUEUED]: waiting for its turn to download. [PAUSED]: by the player, until they resume it. [INTERRUPTED]: PortHub itself went
+ * away (crash, restart, flat battery) while it was running.
+ */
+enum class SetupStatus { QUEUED, RUNNING, PAUSED, INTERRUPTED, STOPPED, DONE }
 
 /**
  * An app PortHub built that Android hasn't confirmed installing. It can be used again as long as [inputs] (the recipe,
@@ -44,10 +47,19 @@ data class SetupRecord(
     val updatedAt: Long = 0,
     /** The steps this setup got to, in order. One it went past without is work that was already done. Empty in older records. */
     val ran: List<SetupStep> = emptyList(),
+    /** When the player asked for it: the order setups carry on in after a restart. */
+    val askedAt: Long = 0,
+    /** The player asked to check the download again ([dev.porthub.Actions.setUp]). */
+    val refresh: Boolean = false,
+    /** How often it was started again without the player. */
+    val restarts: Int = 0,
 )
 
 /** Where each port's last setup got to, kept in [dir] so it outlives PortHub's process. One file per recipe. */
 class SetupJournal(private val dir: File, private val now: () -> Long = System::currentTimeMillis) {
+    /** Setups that were waiting or downloading when PortHub went away, in the order they were asked for. Nothing in them needs the player. */
+    var cutOff: List<SetupRecord> = emptyList()
+        private set
     private val _records = MutableStateFlow(load())
     val records: StateFlow<Map<String, SetupRecord>> = _records
 
@@ -56,20 +68,35 @@ class SetupJournal(private val dir: File, private val now: () -> Long = System::
     /** Nothing runs yet when PortHub starts, so a setup still marked as running was cut off. */
     private fun load(): Map<String, SetupRecord> = dir.listFiles().orEmpty().filter { it.extension == "json" }
         .mapNotNull { f -> runCatching { PortJson.decodeFromString(SetupRecord.serializer(), f.readText()) }.getOrNull() }
-        .associate { r -> r.recipe to if (r.status == SetupStatus.RUNNING) r.copy(status = SetupStatus.INTERRUPTED) else r }
+        .also { all ->
+            cutOff = all.filter { it.status == SetupStatus.QUEUED || (it.status == SetupStatus.RUNNING && it.step == SetupStep.ACQUIRE) }
+                // One that takes PortHub down every time has to stop at some point.
+                .filter { it.restarts < MAX_RESTARTS }.sortedBy { it.askedAt }
+        }
+        .associate { r -> r.recipe to if (r.status == SetupStatus.RUNNING || r.status == SetupStatus.QUEUED) r.copy(status = SetupStatus.INTERRUPTED) else r }
+
+    /** Apps that are built but not installed yet. */
+    fun waitingApps(): Set<File> = _records.value.values.mapNotNull { it.built?.path?.let(::File) }.toSet()
 
     operator fun get(recipe: String): SetupRecord? = _records.value[recipe]
 
-    /** Starts over at the first step. What's known about the installed app and an unconfirmed build is kept. */
-    fun begin(recipe: String, game: String, name: String) = put(
+    /** Starts over at the first step. What's known about the installed app and an unconfirmed build is kept. [again]: by itself, after a restart. */
+    fun begin(recipe: String, game: String, name: String, refresh: Boolean = false, again: Boolean = false) = put(
         (get(recipe) ?: SetupRecord(recipe, game, name))
-            .copy(game = game, name = name, step = SetupStep.PREFLIGHT, status = SetupStatus.RUNNING, error = null, ran = listOf(SetupStep.PREFLIGHT)),
+            .copy(game = game, name = name, step = SetupStep.PREFLIGHT, status = if (again) SetupStatus.QUEUED else SetupStatus.RUNNING, error = null, ran = listOf(SetupStep.PREFLIGHT),
+                refresh = refresh, askedAt = if (again) get(recipe)?.askedAt ?: now() else now(), restarts = if (again) (get(recipe)?.restarts ?: 0) + 1 else 0),
     )
+
+    /** Whether [recipe] waits for its turn. */
+    fun queued(recipe: String, waiting: Boolean) = update(recipe) { it.copy(status = if (waiting) SetupStatus.QUEUED else SetupStatus.RUNNING) }
+    fun pause(recipe: String) = update(recipe) { it.copy(status = SetupStatus.PAUSED, error = null) }
 
     /** Changes [recipe]'s record; does nothing for a port that's being worked on outside a setup and has none. */
     fun update(recipe: String, change: (SetupRecord) -> SetupRecord) { get(recipe)?.let { put(change(it)) } }
 
-    fun step(recipe: String, step: SetupStep) = update(recipe) { it.copy(step = step, ran = if (step in it.ran) it.ran else it.ran + step) }
+    fun step(recipe: String, step: SetupStep) = update(recipe) {
+        dev.porthub.diagnostics.Log.i("Setup", "$recipe: ${step.name}")
+        it.copy(step = step, ran = if (step in it.ran) it.ran else it.ran + step) }
     fun stop(recipe: String, error: String?) = update(recipe) { it.copy(status = SetupStatus.STOPPED, error = error) }
     fun done(recipe: String) = update(recipe) { it.copy(status = SetupStatus.DONE, error = null, built = null) }
 
@@ -90,6 +117,8 @@ class SetupJournal(private val dir: File, private val now: () -> Long = System::
             java.nio.file.Files.move(tmp.toPath(), file(r.recipe).toPath(), java.nio.file.StandardCopyOption.REPLACE_EXISTING)
         }
     }
+
+    private companion object { const val MAX_RESTARTS = 3 }
 }
 
 /** Whether a port can be played. An installed app alone isn't enough: its game files may be missing or half-copied. */

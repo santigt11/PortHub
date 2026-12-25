@@ -17,9 +17,12 @@ import androidx.compose.runtime.setValue
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.porthub.steam.SteamState
 import dev.porthub.store.Store
+import dev.porthub.ui.buttonRing
 import dev.porthub.ui.AccountsScreen
 import dev.porthub.ui.GameScreen
 import dev.porthub.ui.StoreLoginScreen
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.verticalScroll
@@ -71,7 +74,6 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         if (savedInstanceState == null) openApp.value = intent?.getStringExtra("porthub_game_app")
-        if (Build.VERSION.SDK_INT >= 33) notifPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
 
         val services = PortHubApp.services
         val actions = services.actions
@@ -87,7 +89,7 @@ class MainActivity : ComponentActivity() {
             services.appScope.launch {
                 for (id in ids.split(',').mapNotNull { it.trim().toIntOrNull() }) {
                     val files = runCatching { services.cloudSaves.list(id) }
-                    android.util.Log.i("SteamCloudSaves", "list $id: " + files.fold(
+                    dev.porthub.diagnostics.Log.i("SteamCloudSaves", "list $id: " + files.fold(
                         { f -> "${f.size} files: " + f.joinToString(" | ") { it.path } }, { "failed: ${it.message}" }))
                 }
             }
@@ -97,10 +99,12 @@ class MainActivity : ComponentActivity() {
             ?.takeIf { name -> Store.entries.any { it.name == name } }?.let { "login:$it" }
         // Why PortHub closed last time (if it crashed or was killed): shown until copied or dismissed.
         val crashReport = CrashReports.pending(this)
+        val stuck = crashReport != null && CrashReports.stuck(this)
 
         setContent {
             PortHubTheme {
                 var pendingCrash by remember { mutableStateOf(crashReport) }
+                var reviewing by remember { mutableStateOf(false) }
                 pendingCrash?.let { report ->
                     val clipboard = androidx.compose.ui.platform.LocalClipboardManager.current
                     androidx.compose.material3.AlertDialog(
@@ -116,7 +120,8 @@ class MainActivity : ComponentActivity() {
                                     .verticalScroll(androidx.compose.foundation.rememberScrollState())
                             ) {
                                 androidx.compose.material3.Text(
-                                    "Copy this report and send it so the cause can be found. It also stays on the accounts screen.",
+                                    (if (stuck) "This happened more than once right after it opened, so PortHub waits for you before it signs in and loads your games. " else "") +
+                                        "Report this so the cause can be found. It also stays in Settings. Account names, addresses and file names of yours are left out, but read it before you share it.",
                                     style = androidx.compose.material3.MaterialTheme.typography.bodyMedium,
                                 )
                                 androidx.compose.material3.Text(
@@ -127,14 +132,20 @@ class MainActivity : ComponentActivity() {
                             }
                         },
                         confirmButton = {
-                            androidx.compose.material3.TextButton(onClick = {
+                            androidx.compose.material3.TextButton(modifier = androidx.compose.ui.Modifier.buttonRing(), onClick = {
+                                reviewing = true
+                                actions.reviewAppReport(report)
+                                CrashReports.dismiss(this@MainActivity)
+                                pendingCrash = null
+                            }) { androidx.compose.material3.Text("Review and report") }
+                            androidx.compose.material3.TextButton(modifier = androidx.compose.ui.Modifier.buttonRing(), onClick = {
                                 clipboard.setText(androidx.compose.ui.text.AnnotatedString(report))
                                 CrashReports.dismiss(this@MainActivity)
                                 pendingCrash = null
                             }) { androidx.compose.material3.Text("Copy report") }
                         },
                         dismissButton = {
-                            androidx.compose.material3.TextButton(onClick = {
+                            androidx.compose.material3.TextButton(modifier = androidx.compose.ui.Modifier.buttonRing(), onClick = {
                                 CrashReports.dismiss(this@MainActivity)
                                 pendingCrash = null
                             }) {
@@ -143,14 +154,23 @@ class MainActivity : ComponentActivity() {
                         },
                     )
                 }
+                if (pendingCrash == null) dev.porthub.ui.WhatsNewDialog()
+                dev.porthub.ui.FileBrowser()
                 val state by services.steam.state.collectAsStateWithLifecycle()
                 val anySignedIn by services.anySignedIn.collectAsStateWithLifecycle()
-                // "setup" | "library" | "accounts" | "login:STEAM|GOG|EPIC" | "game:<store>:<id>"
-                var screen by rememberSaveable {
+                // Of StartScreen, or "login:STEAM|GOG|EPIC" | "game:<store>:<id>". The last one shows.
+                var pages by rememberSaveable {
                     val hasAccount = services.steam.hasSavedLogin || services.gog.signedIn.value || services.epic.signedIn.value ||
                         services.backups.folders.value.isNotEmpty() || services.backups.files.value.isNotEmpty()
-                    mutableStateOf(debugLogin ?: if (hasAccount) "library" else if (!services.device.setupDone) "setup" else "accounts")
+                    mutableStateOf<List<String>>(arrayListOf(debugLogin ?: StartScreen.first(services.device.setupDone, hasAccount)))
                 }
+                val screen = pages.last()
+                fun go(to: String) { pages = StartScreen.open(pages, to) }
+                // Android can report one press both as a key and as Back: a page leaves only while it's the one showing.
+                fun back() { if (pages.last() == screen) pages = StartScreen.back(pages) }
+                fun home() { pages = arrayListOf(StartScreen.LIBRARY) }
+                /** To the hub, at its page [to]. */
+                fun hub(to: dev.porthub.ui.HubGo.To) { dev.porthub.ui.HubGo.next.value = to; home() }
                 val hubState = androidx.compose.runtime.saveable.rememberSaveableStateHolder()
                 var home by rememberSaveable { mutableStateOf(true) }
                 val started = remember { mutableStateOf(false) }
@@ -167,6 +187,14 @@ class MainActivity : ComponentActivity() {
                         runCatching { filePicker.launch(arrayOf("*/*")) }.onFailure { actions.completeFileRequest(null) }
                     }
                 }
+                // Notifications only show long work, so ask when the first of it starts.
+                val working by remember { services.jobs.state.map { all -> all.any { (key, job) -> job.running && (key.startsWith("setup:") || key.startsWith("dl:")) } } }
+                    .collectAsStateWithLifecycle(false)
+                LaunchedEffect(working) {
+                    if (working && Build.VERSION.SDK_INT >= 33 &&
+                        checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != android.content.pm.PackageManager.PERMISSION_GRANTED
+                    ) notifPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
+                }
                 // Setup asks for a folder (e.g. a port's own storage); open the picker right on it.
                 LaunchedEffect(treeRequest) {
                     treeRequest?.let { req ->
@@ -177,6 +205,8 @@ class MainActivity : ComponentActivity() {
 
                 // Setup asks a yes/no (e.g. agreeing to Unity's terms before downloading its player).
                 dev.porthub.ui.SaveChoiceDialog()
+                dev.porthub.ui.ReportDialog()
+                dev.porthub.ui.SystemDialogHelper()
                 val confirmRequest by actions.confirmRequest.collectAsStateWithLifecycle()
                 confirmRequest?.let { req ->
                     androidx.compose.material3.AlertDialog(
@@ -185,7 +215,7 @@ class MainActivity : ComponentActivity() {
                         text = {
                             androidx.compose.foundation.layout.Column {
                                 androidx.compose.material3.Text(req.text)
-                                if (req.url != null) androidx.compose.material3.TextButton(onClick = {
+                                if (req.url != null) androidx.compose.material3.TextButton(modifier = androidx.compose.ui.Modifier.buttonRing(), onClick = {
                                     runCatching {
                                         startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse(req.url)))
                                     }
@@ -193,12 +223,12 @@ class MainActivity : ComponentActivity() {
                             }
                         },
                         confirmButton = {
-                            androidx.compose.material3.TextButton(onClick = { actions.completeConfirmRequest(true) }) {
+                            androidx.compose.material3.TextButton(modifier = androidx.compose.ui.Modifier.buttonRing(), onClick = { actions.completeConfirmRequest(true) }) {
                                 androidx.compose.material3.Text(req.confirm)
                             }
                         },
                         dismissButton = {
-                            androidx.compose.material3.TextButton(onClick = { actions.completeConfirmRequest(false) }) {
+                            androidx.compose.material3.TextButton(modifier = androidx.compose.ui.Modifier.buttonRing(), onClick = { actions.completeConfirmRequest(false) }) {
                                 androidx.compose.material3.Text("Cancel")
                             }
                         },
@@ -208,6 +238,13 @@ class MainActivity : ComponentActivity() {
                 LaunchedEffect(Unit) {
                     if (!started.value) {
                         started.value = true
+                        if (stuck) {
+                            androidx.compose.runtime.snapshotFlow { pendingCrash }.first { it == null }
+                            // The same work may crash it again, so a report that's being gone through comes first.
+                            if (reviewing) { actions.reportDraft.first { it != null }; actions.reportDraft.first { it == null } }
+                        }
+                        launch { CrashReports.settled(this@MainActivity) }
+                        services.reportSending?.start(services.appScope)
                         services.steam.resume()
                         launch { services.gog.refreshLibrary() }
                         launch { services.epic.refreshLibrary() }
@@ -219,7 +256,7 @@ class MainActivity : ComponentActivity() {
 
                 // Finishing Steam sign-in returns to wherever the user came from.
                 LaunchedEffect(state) {
-                    if (state is SteamState.SignedIn && screen == "login:STEAM") screen = "library"
+                    if (state is SteamState.SignedIn && screen == "login:STEAM") home()
                 }
                 val asked by openApp.collectAsStateWithLifecycle()
                 val owned by services.library.collectAsStateWithLifecycle()
@@ -227,36 +264,73 @@ class MainActivity : ComponentActivity() {
                     val recipe = asked?.let { pkg -> services.recipes.all.firstOrNull { it.bridgePackage == pkg } } ?: return@LaunchedEffect
                     val game = owned.firstOrNull { g -> services.recipes.forGame(g).any { it.id == recipe.id } } ?: return@LaunchedEffect
                     openApp.value = null
-                    screen = "game:${game.key}"
+                    pages = arrayListOf(StartScreen.LIBRARY, "game:${game.key}")
                 }
-                val firstRun = !anySignedIn && !services.steam.hasSavedLogin
                 val guide by services.device.guideRequested.collectAsStateWithLifecycle()
-                LaunchedEffect(guide) { if (guide) { services.device.guideRequested.value = false; screen = "setup" } }
+                LaunchedEffect(guide) { if (guide) { services.device.guideRequested.value = false; pages = arrayListOf(StartScreen.SETUP) } }
+
+                // A check of the player's files opens its page, wherever the files were chosen.
+                val check by services.imports.started.collectAsStateWithLifecycle()
+                var seen by rememberSaveable { mutableStateOf(0) }
+                LaunchedEffect(check) {
+                    if (check > seen) go(StartScreen.ADD_CHECK)
+                    seen = check
+                }
+                // Android ended PortHub in between, and the check with it.
+                LaunchedEffect(Unit) { if (services.imports.state.value == dev.porthub.vault.ImportState.None && StartScreen.ADD_CHECK in pages) pages = ArrayList(pages.takeWhile { it != StartScreen.ADD_CHECK }) }
+                LaunchedEffect(pages) { if (StartScreen.ADD_LIST !in pages) hubState.removeState(StartScreen.ADD_LIST) }
 
                 when {
-                    screen == "setup" -> dev.porthub.ui.DeviceSetupScreen(onDone = { screen = if (firstRun) "accounts" else "library" })
+                    screen == "setup" -> dev.porthub.ui.DeviceSetupScreen(onDone = { how ->
+                        if (how == StartScreen.After.BROWSE) dev.porthub.ui.HubGo.next.value = dev.porthub.ui.HubGo.To.DISCOVER
+                        pages = StartScreen.afterSetup(how)
+                    })
                     screen == "login:STEAM" -> {
-                        BackHandler { services.steam.cancelLogin(); screen = "accounts" }
+                        BackHandler { services.steam.cancelLogin(); back() }
                         LoginScreen(services.steam, state)
                     }
                     screen.startsWith("login:") -> {
                         val store = Store.valueOf(screen.removePrefix("login:"))
-                        BackHandler { screen = "accounts" }
-                        StoreLoginScreen(store, onDone = { screen = if (anySignedIn) "library" else "accounts" })
+                        BackHandler { back() }
+                        StoreLoginScreen(store, onDone = { if (anySignedIn) home() else back() })
                     }
-                    screen == "accounts" || firstRun -> {
-                        if (!firstRun) BackHandler { screen = "library" }
-                        AccountsScreen(
-                            onSignIn = { st -> screen = "login:${st.name}" },
-                            onDone = if (firstRun) null else ({ screen = "library" }),
+                    screen == StartScreen.ACCOUNTS -> {
+                        BackHandler { back() }
+                        AccountsScreen(onSignIn = { st -> go("login:${st.name}") }, onDone = { back() })
+                    }
+                    screen == StartScreen.ADD -> {
+                        BackHandler { back() }
+                        dev.porthub.ui.AddGamesScreen(
+                            { back() }, stores = { go(StartScreen.ACCOUNTS) }, files = { go(StartScreen.ADD_FILES) },
+                            console = { go(StartScreen.ADD_CONSOLE) }, browse = { hub(dev.porthub.ui.HubGo.To.DISCOVER) },
                         )
                     }
+                    screen == StartScreen.ADD_FILES -> {
+                        BackHandler { back() }
+                        dev.porthub.ui.ImportFilesScreen({ back() }) { go(StartScreen.ADD_LIST) }
+                    }
+                    screen == StartScreen.ADD_LIST -> hubState.SaveableStateProvider(screen) {
+                        BackHandler { back() }
+                        dev.porthub.ui.SupportedGamesScreen({ back() }) { go("game:$it") }
+                    }
+                    screen == StartScreen.ADD_CHECK -> {
+                        fun leave() { back(); services.imports.clear() }
+                        BackHandler { leave() }
+                        dev.porthub.ui.FileCheckScreen(
+                            ::leave, list = { go(StartScreen.ADD_LIST) }, storage = { services.imports.clear(); hub(dev.porthub.ui.HubGo.To.STORAGE) },
+                            done = { pages = StartScreen.imported(it); services.imports.clear() },
+                        )
+                    }
+                    screen == StartScreen.ADD_CONSOLE -> {
+                        BackHandler { back() }
+                        dev.porthub.ui.ImportConsoleScreen({ back() }) { hub(dev.porthub.ui.HubGo.To.SYSTEM_FILES) }
+                    }
                     screen.startsWith("game:") -> {
-                        BackHandler { screen = "library" }
-                        GameScreen(gameKey = screen.removePrefix("game:"), actions = actions, onBack = { screen = "library" }, onOpen = { screen = "game:$it" })
+                        BackHandler { back() }
+                        GameScreen(gameKey = screen.removePrefix("game:"), actions = actions, onBack = { back() }, onOpen = { go("game:$it") })
                     }
                     else -> hubState.SaveableStateProvider("hub") {
-                        LibraryScreen(home, { home = it }, onOpen = { screen = "game:$it" }, onAccounts = { screen = "accounts" })
+                        LibraryScreen(home, { home = it }, onOpen = { go("game:$it") }, onAccounts = { go(StartScreen.ACCOUNTS) }, onAdd = { go(StartScreen.ADD) })
                     }
                 }
             }
