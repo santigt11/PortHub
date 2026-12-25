@@ -65,8 +65,7 @@ public final class TouchOverlay implements InputManager.InputDeviceListener {
         if (root != null || activity.getWindow().getDecorView().getWindowToken() == null) return;
         settings = load();
         pad = new TouchView(activity, settings.profile(), new TouchView.Listener() {
-            // The canonical Xbox pad is the single source runners read; the backend call stays for native runners.
-            @Override public void pad(int buttons, float[] axes) { VirtualXboxPad.publish(buttons, axes); backend.pad(buttons, axes); }
+            @Override public void pad(int buttons, float[] axes) { backend.pad(buttons, axes); }
             @Override public void menu() { openMenu(); }
             @Override public void game(float x, float y, boolean down) {
                 // The game's window may start beside a cutout, which this one covers.
@@ -114,7 +113,6 @@ public final class TouchOverlay implements InputManager.InputDeviceListener {
         inputs.unregisterInputDeviceListener(this);
         windows.removeViewImmediate(root);
         root = null;
-        VirtualXboxPad.clear();
     }
 
     private TouchSettings load() { TouchSettings s = TouchStore.load(activity); return s == null ? TouchSettings.standard() : s; }
