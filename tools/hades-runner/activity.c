@@ -7,6 +7,7 @@
 #include "wsi.h"
 #include <stdlib.h>
 #include <string.h>
+#include <android/log.h>
 
 // A declared Android Vulkan feature does not ensure that the installed
 // driver can create an instance and expose a graphics queue and swapchain.
@@ -163,10 +164,13 @@ static void destroy(ANativeActivity *app)
 void ANativeActivity_onCreate(ANativeActivity *app, void *state, size_t size)
 {
     (void)size;
-    if (chdir(app->internalDataPath) || !freopen("probe.log", "w", stderr)) {
+    if (chdir(app->internalDataPath)) {
         ANativeActivity_finish(app);
         return;
     }
+    // Sin probe.log el juego debe seguir arrancando (stderr queda donde esté).
+    if (!freopen("probe.log", "w", stderr))
+        __android_log_print(ANDROID_LOG_WARN, "Hades", "probe.log unavailable; keeping default stderr");
     setvbuf(stderr, NULL, _IONBF, 0);
     audio_init();
     app->callbacks->onPause = pause_game;

@@ -316,6 +316,12 @@ W(GetStdHandle)(u64 n) { int k = (int)(int32_t)n; return k == -10 ? std_handle(0
 W(SetStdHandle)(u64 n, u64 h) { return 1; }
 static void errno_to_last(void) { set_last_error(errno == ENOENT ? ERROR_FILE_NOT_FOUND : errno == ENOTDIR ? ERROR_PATH_NOT_FOUND : errno == EEXIST ? 80 : errno == EACCES ? 5 : 31); }
 static int hfd(u64 h) { hobj_t* o = h_get(h); return o && o->type == H_FILE ? o->fd : -1; }
+static int shim_log_on(void)
+{
+    static int on = -1;
+    if (on < 0) { char v[PROP_VALUE_MAX]; on = __system_property_get("debug.porthub.shim.log", v) > 0 && v[0] == '1'; }
+    return on;
+}
 // Diagnostico de I/O de Hades (solo medicion y prefetch experimental; apagado por defecto):
 // debug.porthub.hades.io=1 registra lecturas lentas/grandes; debug.porthub.hades.prefetch=N
 // (1=willneed al abrir .pkg, 3=ademas readahead en lecturas grandes, 4=ademas madvise en mapas).
@@ -353,7 +359,7 @@ W(CreateFileW)(u64 name, u64 access, u64 share, u64 sa, u64 disp, u64 flags, u64
     int isdir = stat(p, &st) == 0 && S_ISDIR(st.st_mode);
     int fd = isdir ? open(p, O_RDONLY | O_DIRECTORY) : open(p, of | O_CLOEXEC, 0644);
     if (fd < 0) { errno_to_last(); fprintf(stderr, "[shim] CreateFileW %s failed (%s)\n", p, strerror(errno)); free(p); return INVALID_HANDLE; }
-    fprintf(stderr, "[shim] CreateFileW %s -> fd %d\n", p, fd);
+    if (shim_log_on()) fprintf(stderr, "[shim] CreateFileW %s -> fd %d\n", p, fd);
     if (io_prefetch_mode() >= 1 && strstr(p, ".pkg")) {
         struct stat pst;
         if (fstat(fd, &pst) == 0 && pst.st_size >= (4 << 20)) {
