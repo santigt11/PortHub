@@ -183,7 +183,8 @@ internal fun DriverSettingContent(
 /** A game's driver choices: label to what [dev.porthub.device.DriverRegistry.setForGame] takes. */
 internal fun driverChoices(installed: List<InstalledDriver>, global: InstalledDriver?): List<Pair<String, String?>> =
     if (global == null) listOf("System default" to null) + installed.map { it.name to it.id }
-    else listOf("Default (${global.name})" to null, "Android's own" to DriverPolicy.SYSTEM) + installed.map { it.name to it.id }
+    else listOf("Default (${global.name})" to null, "Android's own" to DriverPolicy.SYSTEM) +
+        installed.filter { it.id != global.id }.map { it.name to it.id }
 
 /** Under the driver row: what the game really did with the choice. Null: nothing to say. */
 internal fun driverNews(status: PortStatus, chosen: InstalledDriver?): String? = when {
