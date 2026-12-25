@@ -645,7 +645,7 @@ fun GameScreen(gameKey: String, actions: Actions, onBack: () -> Unit, onOpen: (S
         if (page in GamePage.tabs && android.os.Build.VERSION.SDK_INT >= 31) {
             AsyncImage(
                 model = artOf(game).header.firstOrNull(), contentDescription = null, contentScale = ContentScale.Crop,
-                modifier = Modifier.fillMaxSize().blur(28.dp).alpha(0.22f),
+                modifier = Modifier.fillMaxSize().alpha(0.22f),
             )
             Box(Modifier.fillMaxSize().background(Brush.verticalGradient(0f to Color.Transparent, 0.7f to MaterialTheme.colorScheme.background)))
         }
