@@ -13,10 +13,10 @@
   "textures": {
     "scale": 1.0,
     "block": [
-      4,
-      4
+      6,
+      6
     ],
-    "quality": "fastest",
+    "quality": "fast",
     "mode": "guided",
     "readable": "keep"
   }
