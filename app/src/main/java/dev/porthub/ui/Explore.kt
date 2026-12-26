@@ -364,7 +364,6 @@ private fun SettingsList(accounts: () -> Unit, focus: (SettingsPage) -> Modifier
     val scope = rememberCoroutineScope()
     val s = PortHubApp.services
     var exportingEsde by remember { mutableStateOf(false) }
-    var iisuBusy by remember { mutableStateOf(false) }
     var drivers by remember { mutableStateOf(false) }
     if (drivers) DriverLibrary { drivers = false }
     Column(
@@ -410,40 +409,6 @@ private fun SettingsList(accounts: () -> Unit, focus: (SettingsPage) -> Modifier
                 } finally {
                     exportingEsde = false
                 }
-            }
-        }
-    }
-    IconRow(
-        Icons.Outlined.SportsEsports, "Export .steam shortcuts for iiSU",
-        if (iisuBusy) "Working…" else "Write a .steam file for each installed game",
-        tint = purple, later = if (iisuBusy) "Working…" else null,
-    ) {
-        if (!iisuBusy) {
-            iisuBusy = true
-            scope.launch {
-                try {
-                    val message = s.actions.exportIisuSteam()
-                    Toast.makeText(ctx, message, Toast.LENGTH_LONG).show()
-                } catch (e: Exception) {
-                    Toast.makeText(ctx, e.message ?: "Couldn't export .steam shortcuts", Toast.LENGTH_LONG).show()
-                } finally { iisuBusy = false }
-            }
-        }
-    }
-    IconRow(
-        Icons.Outlined.SportsEsports, "Set up PortHub in iiSU",
-        "Add PortHub as an emulator for Steam shortcuts",
-        tint = purple, later = if (iisuBusy) "Working…" else null,
-    ) {
-        if (!iisuBusy) {
-            iisuBusy = true
-            scope.launch {
-                try {
-                    val message = s.actions.configureIisu()
-                    Toast.makeText(ctx, message, Toast.LENGTH_LONG).show()
-                } catch (e: Exception) {
-                    Toast.makeText(ctx, e.message ?: "Couldn't update iiSU", Toast.LENGTH_LONG).show()
-                } finally { iisuBusy = false }
             }
         }
     }
