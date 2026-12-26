@@ -1,4 +1,5 @@
 #include "shim.h"
+#include "display.h"
 #include "../macos-runner/src/m0.h"
 #include <android/native_activity.h>
 #include <android/keycodes.h>
@@ -189,10 +190,32 @@ static void guid_string(const unsigned char *src, char *dest, int length)
     for (int i = 0; i < 16 && length >= 3; ++i, dest += 2, length -= 2)
         snprintf(dest, 3, "%02x", src[i]);
 }
+static void sdl_set_window_size(void *window, int w, int h)
+{
+    (void)window;
+    display_set_render_size(w, h);
+}
+static void sdl_set_window_position(void *window, int x, int y)
+{
+    (void)window; (void)x; (void)y;
+}
+static int sdl_set_window_fullscreen(void *window, u32 flags)
+{
+    (void)window; (void)flags;
+    return 0;
+}
+static void sdl_set_window_bordered(void *window, int bordered)
+{
+    (void)window; (void)bordered;
+}
 void *sdl_impl(const char *name)
 {
     if (!strcmp(name, "SDL_JoystickGetGUID")) return get_guid;
     if (!strcmp(name, "SDL_JoystickGetGUIDString")) return guid_string;
+    if (!strcmp(name, "SDL_SetWindowSize")) return sdl_set_window_size;
+    if (!strcmp(name, "SDL_SetWindowPosition")) return sdl_set_window_position;
+    if (!strcmp(name, "SDL_SetWindowFullscreen")) return sdl_set_window_fullscreen;
+    if (!strcmp(name, "SDL_SetWindowBordered")) return sdl_set_window_bordered;
     for (const struct m0_shim *s = m0_sdl_shims; s->name; ++s)
         if (!strcmp(name, s->name + 1)) return s->addr;
     return NULL;

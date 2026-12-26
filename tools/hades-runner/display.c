@@ -1,6 +1,11 @@
 // Win64 display data for a single landscape output. The CLI probe has no
 // Android window. Stop explicitly when the game requests one.
+#include "display.h"
 #include "shim.h"
+#include <android/log.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/system_properties.h>
 #include <unistd.h>
 
 typedef struct { int left, top, right, bottom; } rect_t;
@@ -16,10 +21,116 @@ static const char name[] = "\\\\.\\DISPLAY1";
 static rect_t screen = {0, 0, 1280, 720};
 static char monitor, dc;
 
+#define MAX_MODES 8
+static int native_w = 1280, native_h = 720;
+static int render_w = 1280, render_h = 720;
+static int modes_built, mode_count, mode_w[MAX_MODES], mode_h[MAX_MODES];
+static const int candidates[] = {1080, 720, 540};
+
+static int mode_width(int height)
+{
+    long long w = ((long long)native_w * height + native_h / 2) / native_h;
+    w &= ~1LL;
+    return w > 2 ? (int)w : 2;
+}
+
+static int find_height(int height)
+{
+    for (int i = 0; i < mode_count; ++i)
+        if (mode_h[i] == height) return i;
+    return -1;
+}
+
+static void add_mode(int height)
+{
+    if (height <= 0 || find_height(height) >= 0 || mode_count >= MAX_MODES) return;
+    mode_h[mode_count] = height;
+    mode_w[mode_count] = mode_width(height);
+    ++mode_count;
+}
+
+static void ensure_modes(void)
+{
+    if (modes_built) return;
+    modes_built = 1;
+    mode_count = 0;
+    // Full native resolution first, then lower heights that fit the same aspect ratio.
+    add_mode(native_h);
+    for (size_t i = 0; i < sizeof candidates / sizeof candidates[0]; ++i)
+        if (candidates[i] < native_h) add_mode(candidates[i]);
+    if (!mode_count) add_mode(native_h);
+}
+
+static void save_resolution(int height)
+{
+    FILE *f = fopen("porthub_resolution.tmp", "w");
+    if (!f) return;
+    int ok = fprintf(f, "%d\n", height) > 0 && fclose(f) == 0;
+    if (!ok) { unlink("porthub_resolution.tmp"); return; }
+    if (rename("porthub_resolution.tmp", "porthub_resolution.txt")) unlink("porthub_resolution.tmp");
+}
+
+static int saved_height(void)
+{
+    char prop[PROP_VALUE_MAX];
+    if (__system_property_get("debug.porthub.hades.render_height", prop) > 0) {
+        int h = atoi(prop);
+        if (find_height(h) >= 0) return h;
+    }
+    FILE *f = fopen("porthub_resolution.txt", "r");
+    if (f) {
+        int h = 0;
+        int ok = fscanf(f, "%d", &h) == 1;
+        fclose(f);
+        if (ok && find_height(h) >= 0) return h;
+    }
+    return native_h;
+}
+
+static void apply_render_height(int height)
+{
+    int i = find_height(height);
+    if (i < 0) i = find_height(native_h);
+    if (i < 0) i = 0;
+    render_h = mode_h[i];
+    render_w = mode_w[i];
+    screen.left = screen.top = 0;
+    screen.right = render_w;
+    screen.bottom = render_h;
+}
+
 void display_size(int *width, int *height)
 {
-    if (width) *width = screen.right;
-    if (height) *height = screen.bottom;
+    if (width) *width = render_w;
+    if (height) *height = render_h;
+}
+
+void display_render_size(int *width, int *height)
+{
+    if (width) *width = render_w;
+    if (height) *height = render_h;
+}
+
+int display_set_render_size(int width, int height)
+{
+    ensure_modes();
+    if (width <= 0 || height <= 0) return 0;
+    int i = -1;
+    for (int k = 0; k < mode_count; ++k)
+        if (mode_h[k] == height && abs(mode_w[k] - width) <= 4) { i = k; break; }
+    if (i < 0) {
+        __android_log_print(ANDROID_LOG_INFO, "hades_res", "ignored window size %dx%d", width, height);
+        return 0;
+    }
+    int same = render_w == width && render_h == height;
+    render_w = width;
+    render_h = height;
+    screen.left = screen.top = 0;
+    screen.right = render_w;
+    screen.bottom = render_h;
+    save_resolution(height);
+    __android_log_print(ANDROID_LOG_INFO, "hades_res", "resolution %dx%d%s", render_w, render_h, same ? " (same)" : "");
+    return 1;
 }
 
 static int enum_devices(const WCHAR16 *parent, u32 index, display_t *out, u32 flags)
@@ -35,7 +146,16 @@ static int enum_devices(const WCHAR16 *parent, u32 index, display_t *out, u32 fl
 static int enum_modes(const WCHAR16 *device, u32 index, uint8_t *mode)
 {
     (void)device;
-    if (!mode || (index && index != UINT32_MAX && index != UINT32_MAX - 1)) return 0;
+    ensure_modes();
+    if (!mode) return 0;
+    int w, h;
+    if (index == UINT32_MAX || index == UINT32_MAX - 1) {
+        w = render_w;
+        h = render_h;
+    } else if (index < (u32)mode_count) {
+        w = mode_w[index];
+        h = mode_h[index];
+    } else return 0;
     uint16_t size;
     memcpy(&size, mode + 68, 2);
     if (size < 188) return 0;
@@ -43,7 +163,7 @@ static int enum_modes(const WCHAR16 *device, u32 index, uint8_t *mode)
     u2w(name, (WCHAR16 *)mode, 32);
     memcpy(mode + 68, &size, 2);
     u32 fields = 0x5c0000; // bits per pixel, width, height, refresh rate
-    u32 values[] = {32, screen.right, screen.bottom, 0, 60};
+    u32 values[] = {32, (u32)w, (u32)h, 0, 60};
     memcpy(mode + 72, &fields, sizeof fields);
     memcpy(mode + 168, values, sizeof values);
     return 1;
@@ -137,12 +257,28 @@ static int peek(void)
     }
     return 0;
 }
+static u64 set_window_pos(void *hwnd, void *after, int x, int y, int cx, int cy, u32 flags)
+{
+    (void)hwnd; (void)after; (void)x; (void)y;
+    // SWP_NOSIZE (0x0001): position-only calls don't change the render size.
+    if (!(flags & 0x0001) && cx > 0 && cy > 0) {
+        __android_log_print(ANDROID_LOG_INFO, "hades_res", "SetWindowPos %dx%d flags=0x%x", cx, cy, flags);
+        display_set_render_size(cx, cy);
+    }
+    return 1;
+}
 int has_window;
 void display_window(int width, int height)
 {
-    screen.right = width;
-    screen.bottom = height;
+    if (width <= 0 || height <= 0) return;
+    if (width < height) { int t = width; width = height; height = t; }
+    native_w = width;
+    native_h = height;
+    modes_built = 0;
+    ensure_modes();
+    apply_render_height(saved_height());
     has_window = 1;
+    __android_log_print(ANDROID_LOG_INFO, "hades_res", "display %dx%d -> render %dx%d", native_w, native_h, render_w, render_h);
 }
 static void *window_requested(void)
 {
@@ -160,7 +296,7 @@ bx_import_t hades_display[] = {
     USER(MonitorFromWindow, primary), USER(MonitorFromPoint, primary),
     USER(GetMonitorInfoA, info_a), USER(GetMonitorInfoW, info_w),
     USER(EnumDisplayMonitors, enum_monitors), USER(GetSystemMetrics, metric),
-    USER(GetClientRect, get_rect), USER(GetWindowRect, get_rect), USER(GetDC, context), USER(ReleaseDC, release), USER(SetProcessDPIAware, release),
+    USER(GetClientRect, get_rect), USER(GetWindowRect, get_rect), USER(SetWindowPos, set_window_pos), USER(GetDC, context), USER(ReleaseDC, release), USER(SetProcessDPIAware, release),
     GDI(CreateDCW, context), GDI(GetDeviceCaps, caps), GDI(DeleteDC, release),
     USER(CreateWindowExW, window_requested),
     {0}

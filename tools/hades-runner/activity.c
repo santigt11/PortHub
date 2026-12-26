@@ -4,10 +4,11 @@
 #include <pthread.h>
 #include <unistd.h>
 #include <stdio.h>
-#include "wsi.h"
 #include <dlfcn.h>
 #include <stdlib.h>
 #include <string.h>
+#include "display.h"
+#include "wsi.h"
 
 // A declared Android Vulkan feature does not ensure that the installed
 // driver can create an instance and expose a graphics queue and swapchain.
@@ -121,10 +122,13 @@ static void created(ANativeActivity *app, ANativeWindow *window)
 {
     static int started;
     JNIEnv *env = app->env;
+    int width = ANativeWindow_getWidth(window), height = ANativeWindow_getHeight(window);
+    display_window(width, height);
+    int render_w = width, render_h = height;
+    display_render_size(&render_w, &render_h);
     jclass cls = (*env)->GetObjectClass(env, app->clazz);
-    jmethodID method = (*env)->GetMethodID(env, cls, "renderSurface", "(II)Landroid/view/Surface;");
-    jobject surface = (*env)->CallObjectMethod(env, app->clazz, method,
-        ANativeWindow_getWidth(window), ANativeWindow_getHeight(window));
+    jmethodID method = (*env)->GetMethodID(env, cls, "renderSurface", "(IIII)Landroid/view/Surface;");
+    jobject surface = (*env)->CallObjectMethod(env, app->clazz, method, width, height, render_w, render_h);
     (*env)->DeleteLocalRef(env, cls);
     if ((*env)->ExceptionCheck(env)) return;
     if (surface) {
@@ -136,7 +140,6 @@ static void created(ANativeActivity *app, ANativeWindow *window)
     if (resumed) render_pause(0);
     if (started) return;
     started = 1;
-    display_window(ANativeWindow_getWidth(window), ANativeWindow_getHeight(window));
     pthread_t thread;
     pthread_attr_t attr;
     pthread_attr_init(&attr);

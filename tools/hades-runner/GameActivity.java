@@ -29,20 +29,23 @@ public final class GameActivity extends NativeActivity {
     private static SurfaceControl layer;
     private static Surface surface;
 
-    // The guest swapchain outlives Android's window when Home is pressed.
-    // Reparent the same buffer queue to each new activity window.
-    public Surface renderSurface(int width, int height) {
+    /** The Android window stays fullscreen; the game renders into renderWidth x renderHeight and is scaled to fit. */
+    public Surface renderSurface(int width, int height, int renderWidth, int renderHeight) {
         if (android.os.Build.VERSION.SDK_INT < 31) return null;
         AttachedSurfaceControl root = getWindow().getDecorView().getRootSurfaceControl();
         if (root == null) return null;
         if (layer == null) {
             layer = new SurfaceControl.Builder().setName("Hades Vulkan")
-                    .setBufferSize(width, height).build();
+                    .setBufferSize(renderWidth, renderHeight).build();
             surface = new Surface(layer);
         }
         try (SurfaceControl.Transaction tx = root.buildReparentTransaction(layer)) {
             if (tx == null) return null;
-            tx.setLayer(layer, 1).setVisibility(layer, true).apply();
+            tx.setLayer(layer, 1).setVisibility(layer, true)
+                    .setBufferSize(layer, renderWidth, renderHeight)
+                    .setPosition(layer, 0, 0)
+                    .setScale(layer, width / (float) renderWidth, height / (float) renderHeight)
+                    .apply();
         }
         return surface;
     }

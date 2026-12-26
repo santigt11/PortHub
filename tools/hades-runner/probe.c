@@ -335,6 +335,47 @@ static int unprotect(unsigned char *at)
     return !mprotect((void *)((uintptr_t)at & ~(uintptr_t)4095), 4096, PROT_READ | PROT_WRITE | PROT_EXEC);
 }
 
+// Display modes: the engine's Resolution screen keeps only modes between 1024x576 and the current display size
+// (EngineWin64sv.dll at 0x1fdd6d..0x1fdd8d). With the game rendering below the panel's native resolution that hides
+// 1080p, and 540p is below the engine's 1024x576 floor. Skip those four bounds in the known engine build so the
+// runner's modes (1080/720/540, same aspect) are all offered.
+static const struct { u32 rva; unsigned char original[6]; } mode_filter_jumps[] = {
+    { 0x1fdd6d, { 0x0f, 0x82, 0xf9, 0x00, 0x00, 0x00 } }, // width < lower bound
+    { 0x1fdd7b, { 0x0f, 0x82, 0xe4, 0x00, 0x00, 0x00 } }, // height < lower bound
+    { 0x1fdd84, { 0x0f, 0x87, 0xdb, 0x00, 0x00, 0x00 } }, // width > current display
+    { 0x1fdd8d, { 0x0f, 0x87, 0xd2, 0x00, 0x00, 0x00 } }, // height > current display
+};
+
+static int mode_filter_known(const pe_image_t *img)
+{
+    for (size_t i = 0; i < sizeof mode_filter_jumps / sizeof *mode_filter_jumps; ++i) {
+        if (img->size < mode_filter_jumps[i].rva + sizeof mode_filter_jumps[i].original) return 0;
+        if (memcmp(img->base + mode_filter_jumps[i].rva, mode_filter_jumps[i].original, sizeof mode_filter_jumps[i].original)) return 0;
+    }
+    return 1;
+}
+
+static void install_resolution_modes(pe_image_t *img)
+{
+    if (!mode_filter_known(img)) {
+        fprintf(stderr, "[hades] resolution modes: this engine build is not the known one; keeping its list\n");
+        return;
+    }
+    size_t n = sizeof mode_filter_jumps / sizeof *mode_filter_jumps;
+    for (size_t i = 0; i < n; ++i)
+        if (!unprotect(img->base + mode_filter_jumps[i].rva)) {
+            fprintf(stderr, "[hades] resolution modes: cannot write to the engine's code\n");
+            return;
+        }
+    for (size_t i = 0; i < n; ++i)
+        memset(img->base + mode_filter_jumps[i].rva, 0x90, sizeof mode_filter_jumps[i].original);
+    for (size_t i = 0; i < n; ++i) {
+        unsigned char *site = img->base + mode_filter_jumps[i].rva;
+        mprotect((void *)((uintptr_t)site & ~(uintptr_t)4095), 4096, PROT_READ | PROT_EXEC);
+    }
+    fprintf(stderr, "[hades] resolution modes: showing the runner's display modes\n");
+}
+
 // The game's files change only once the engine is known, and the engine only
 // once the layout has the button.
 static void install_fps_menu(pe_image_t *img, const char *root, int choice)
@@ -407,6 +448,7 @@ int hades_probe(int argc, char **argv)
         widescreen = 0;
     }
     install_fps_menu(&img, root, hades_fps_choice);
+    install_resolution_modes(&img);
     shim_set_image(img.base, img.size, img.tls_rva);
     shim_note_image(img.base, img.size);
     seh_set_image(&img);
