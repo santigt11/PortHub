@@ -1,5 +1,7 @@
 package dev.porthub.bridge;
 
+import android.app.ActivityManager;
+import android.app.ApplicationExitInfo;
 import android.content.Context;
 
 import java.io.BufferedReader;
@@ -8,6 +10,7 @@ import java.io.FileOutputStream;
 import java.io.FileReader;
 import java.nio.charset.StandardCharsets;
 import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
 
 /**
@@ -39,7 +42,8 @@ public final class Starts {
         boolean safe = asked.exists() && age >= 0 && age < SAFE_FOR_MS;
         asked.delete();
         String[] driver = driver(c);
-        if (driver != null && driver[0].equals(line(c, STARTING, 0))) write(c, DRIVER_FAILED, driver[0]);
+        if (driver != null && driver[0].equals(line(c, STARTING, 0)) && !endedWithoutCrash(c, file(c, STARTING).lastModified()))
+            write(c, DRIVER_FAILED, driver[0]);
         // Un driver que el proxy no pudo cargar y del que avisó en el fichero de estado tampoco se reintenta solo:
         // el juego sigue con el Vulkan de Android hasta que el jugador pulse "Try this driver again".
         boolean failed = driver != null && (driver[0].equals(line(c, DRIVER_FAILED, 0))
@@ -55,6 +59,28 @@ public final class Starts {
         if (use) with.append(with.length() == 0 ? "" : ", ").append("driver ").append(driver[0], 0, 12);
         Runs.begin(c, with.toString());
         return use ? new Starts(false, folder(c, driver[0]).getPath(), driver[1]) : new Starts(safe, null, null);
+    }
+
+    /**
+     * Whether the app's main process ended since [since] in a way that wasn't a crash: Android reclaimed it (low memory)
+     * or the player swiped the task away. Such an end must not disable a graphics driver that may work fine.
+     */
+    static boolean endedWithoutCrash(Context c, long since) {
+        try {
+            ActivityManager am = (ActivityManager) c.getSystemService(Context.ACTIVITY_SERVICE);
+            if (am == null) return false;
+            List<ApplicationExitInfo> exits = am.getHistoricalProcessExitReasons(c.getPackageName(), 0, 8);
+            boolean found = false;
+            for (ApplicationExitInfo e : exits) {
+                if (e.getTimestamp() < since || !c.getPackageName().equals(e.getProcessName())) continue;
+                found = true;
+                int reason = e.getReason();
+                if (reason != ApplicationExitInfo.REASON_LOW_MEMORY && reason != ApplicationExitInfo.REASON_USER_REQUESTED) return false;
+            }
+            return found;
+        } catch (RuntimeException ignored) {
+            return false;
+        }
     }
 
     /** The game got going, or the player left it. */
