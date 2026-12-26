@@ -86,6 +86,15 @@ class SaveSyncTest {
         assertEquals("two", cloud.text("SavedGames/save_2.cfg")); assertEquals(0, asked)
     }
 
+    @Test fun aNewSaveUsesTheMappedCloudPath() = runBlocking {
+        val spec = SaveSpec("%Root%", "x", listOf("logs/"), upload = true, new = listOf("**/*.dat"))
+        val engine = SaveSync(cloud, spec, root, backups, state, File(tmp.root, "staging"), sendNew = spec::mayBeNew,
+            newCloudPath = { path, _ -> "%Root%acct/$path" })
+        device("default/user2.dat", "new")
+        assertEquals(Side.DEVICE, engine.sync(null, { asked++; null }, {}, {})!!.from)
+        assertEquals("new", cloud.text("acct/default/user2.dat"))
+    }
+
     @Test fun aCloudWithSavesIsNotReplacedByNewOnesUnasked() = runBlocking {
         cloud.put("SavedGames/save_1.cfg", "pc"); device("SavedGames/save_1.cfg", "here"); device("SavedGames/save_2.cfg", "two")
         assertNull(withNew().sync(null, { asked++; null }, {}, {}))

@@ -198,6 +198,10 @@ class Actions(private val ctx: Context) {
                 mapped.new.isEmpty() -> null
                 else -> mapped::mayBeNew
             },
+            newCloudPath = { path, listed ->
+                if (gog) (mapped ?: spec).cloud + path
+                else dev.porthub.steam.SteamCloudSaves.newPath(mapped ?: spec, path, s.steam.steamId64(), listed)
+            },
         )
     }
 

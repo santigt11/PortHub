@@ -5342,9 +5342,13 @@
       },
       "saves": {
         "cloud": "%WinAppDataLocalLow%TheGameKitchen/Blasphemous/Savegames/",
+        "cloudAccount": "{64BitSteamID}",
         "target": "PortHub/Blasphemous/Saves/Savegames",
         "stripFolders": 1,
-        "upload": true
+        "upload": true,
+        "new": [
+          "**/*.*"
+        ]
       },
       "data": {
         "mode": "unity"
@@ -5418,6 +5422,11 @@
       "saves": {
         "cloud": "%WinAppDataLocalLow%Team Cherry/Hollow Knight Silksong/",
         "cloudAccountFolder": "default",
+        "cloudAccount": "{Steam3AccountID}",
+        "upload": true,
+        "new": [
+          "**/*.dat"
+        ],
         "target": "PortHub/Hollow Knight Silksong/Saves"
       },
       "data": {
@@ -6738,6 +6747,11 @@
       },
       "saves": {
         "cloud": "%WinAppDataLocal%KeepDriving/",
+        "upload": true,
+        "new": [
+          "*",
+          "savedata/**"
+        ],
         "target": "PortHub/Keep Driving/Saves"
       },
       "keepDriving": {},
@@ -6777,6 +6791,12 @@
         "cloud": "%LinuxXdgDataHome%IntoTheBreach/",
         "cloudAliases": [
           "%WinMyDocuments%My Games/Into the Breach/"
+        ],
+        "upload": true,
+        "new": [
+          "**/profile.lua",
+          "**/saveData.lua",
+          "**/undoSave.lua"
         ],
         "target": "PortHub/Into the Breach/Saves/IntoTheBreach"
       },

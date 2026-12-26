@@ -17,6 +17,8 @@ class KeepDrivingRecipeTest {
         assertEquals("PortHub/Keep Driving/Game", recipe.data.target)
         assertEquals("shared", recipe.data.mode)
         assertEquals("PortHub/Keep Driving/Saves", recipe.saves?.target)
+        assertEquals(true, recipe.saves?.upload)
+        assertEquals(listOf("*", "savedata/**"), recipe.saves?.new)
         assertNotNull(recipe.keepDriving)
         assertEquals("dev.porthub.keepdriving", recipe.bridgePackage)
         assertTrue(recipe.ownApp)

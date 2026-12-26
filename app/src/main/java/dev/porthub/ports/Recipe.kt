@@ -264,6 +264,11 @@ data class SaveSpec(
      */
     val cloudAccountFolder: String? = null,
     /**
+     * The Steam account folder inside the game's cloud path, as Steam's UFS names it: `{64BitSteamID}`
+     * (e.g. Blasphemous) or `{Steam3AccountID}` (e.g. Silksong). Used when uploading files the cloud doesn't have yet.
+     */
+    val cloudAccount: String? = null,
+    /**
      * Other cloud roots for the same game (e.g. platform overrides in Steam UFS). [cloud] is preferred when the same
      * relative file is in several roots; aliases only add files missing from the primary root.
      */
@@ -278,7 +283,22 @@ data class SaveSpec(
     /** [upload], for GOG. */
     val gogUpload: Boolean = false,
 ) {
-    private val newPaths by lazy { new.map { p -> Regex(p.split('*').joinToString("[^/]*") { Regex.escape(it) }, RegexOption.IGNORE_CASE) } }
+    private val newPaths by lazy { new.map { p -> pattern(p) } }
+
+    /** `**` crosses folders; `*` stays inside one. Steam's UFS recursive patterns become `**` here. */
+    private fun pattern(p: String): Regex {
+        val out = StringBuilder()
+        var i = 0
+        while (i < p.length) {
+            when {
+                p.startsWith("**/", i) -> { out.append("(?:.*/)?"); i += 3 }
+                p.startsWith("**", i) -> { out.append(".*"); i += 2 }
+                p[i] == '*' -> { out.append("[^/]*"); i++ }
+                else -> { out.append(Regex.escape(p[i].toString())); i++ }
+            }
+        }
+        return Regex(out.toString(), RegexOption.IGNORE_CASE)
+    }
 
     /** Whether [path], in the save folder, may be new in Steam Cloud. */
     fun mayBeNew(path: String) = newPaths.any { it.matches(path) }

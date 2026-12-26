@@ -1,7 +1,6 @@
 package dev.porthub.ports
 
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -23,7 +22,8 @@ class ItbRecipeTest {
         assertEquals("PortHub/Into the Breach/Saves/IntoTheBreach", recipe.saves?.target)
         assertEquals("%LinuxXdgDataHome%IntoTheBreach/", recipe.saves?.cloud)
         assertEquals(listOf("%WinMyDocuments%My Games/Into the Breach/"), recipe.saves?.cloudAliases)
-        assertFalse(recipe.saves?.upload == true)
+        assertTrue(recipe.saves?.upload == true)
+        assertEquals(listOf("**/profile.lua", "**/saveData.lua", "**/undoSave.lua"), recipe.saves?.new)
         assertNotNull(recipe.itb)
         assertNotNull(recipe.itb!!.fmod)
         assertTrue(recipe.itb!!.fmod.files.keys.containsAll(listOf("fmod/libs/android/arm64/libfmod.so", "fmod/libs/android/arm64/libfmodstudio.so")))

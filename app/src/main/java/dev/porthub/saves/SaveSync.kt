@@ -66,6 +66,8 @@ class SaveSync(
     private val unchanged: suspend () -> Unit = {},
     /** Which files in the save folder are sent although the cloud doesn't have them yet, if it has a name for them. Null: none. */
     private val sendNew: ((String) -> Boolean)? = null,
+    /** The cloud path for a new local save. Defaults to the recipe's root plus its relative path. */
+    private val newCloudPath: (String, List<CloudFile>) -> String = { path, _ -> spec.cloud + path },
 ) {
     private val name = "${cloud.store} Cloud"
 
@@ -347,7 +349,9 @@ class SaveSync(
     /** [onlyHere], with what each will be in the cloud. */
     private suspend fun newFiles(listed: List<CloudFile>): Map<String, CloudFile> {
         if (sendNew == null) return emptyMap()
-        return onlyHere(listed.mapNotNull { place(it.path) }.toSet()).mapNotNull { path -> cloud.newFile(spec.cloud + path)?.let { path to it } }.toMap()
+        return onlyHere(listed.mapNotNull { place(it.path) }.toSet()).mapNotNull { path ->
+            cloud.newFile(newCloudPath(path, listed))?.let { path to it }
+        }.toMap()
     }
 
     private fun saves(paths: Collection<String>): List<LocalSave> {

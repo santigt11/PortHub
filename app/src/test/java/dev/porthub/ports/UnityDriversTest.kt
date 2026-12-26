@@ -101,7 +101,10 @@ class UnityDriversTest {
         val saves = recipe.saves!!
         assertEquals("%WinAppDataLocalLow%Team Cherry/Hollow Knight Silksong/", saves.cloud)
         assertEquals("PortHub/Hollow Knight Silksong/Saves", saves.target)
-        assertFalse(saves.upload)
+        assertEquals("default", saves.cloudAccountFolder)
+        assertEquals("{Steam3AccountID}", saves.cloudAccount)
+        assertEquals(listOf("**/*.dat"), saves.new)
+        assertTrue(saves.upload)
     }
 
     @Test fun blasphemousStaysOnGles3() {
@@ -146,6 +149,8 @@ class UnityDriversTest {
         assertEquals("%WinAppDataLocalLow%TheGameKitchen/Blasphemous/Savegames/", saves.cloud)
         assertEquals("PortHub/Blasphemous/Saves/Savegames", saves.target)
         assertEquals(1, saves.stripFolders)
+        assertEquals("{64BitSteamID}", saves.cloudAccount)
+        assertEquals(listOf("**/*.*"), saves.new)
         assertTrue(saves.upload)
     }
 }

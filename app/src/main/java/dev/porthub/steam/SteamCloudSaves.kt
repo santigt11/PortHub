@@ -235,6 +235,36 @@ class SteamCloudSaves(private val steam: SteamManager) {
         }
 
         /**
+         * The cloud path for a new save at [localPath] in the save folder, for recipes with account folders or
+         * platform aliases. Existing cloud files say which alias Steam is using and which account folder was written.
+         */
+        fun newPath(spec: SaveSpec, localPath: String, steamId64: Long?, listed: List<CloudFile> = emptyList()): String {
+            fun account(): String = when (val t = spec.cloudAccount) {
+                null -> ""
+                "{64BitSteamID}" -> (steamId64 ?: throw IOException("Sign in to Steam to upload new saves")).toString()
+                "{Steam3AccountID}" -> (steamId64?.and(0xFFFFFFFFL) ?: throw IOException("Sign in to Steam to upload new saves")).toString()
+                else -> t
+            }
+            var rel = localPath.replace('\\', '/').trimStart('/')
+            val parts = rel.split('/').filter { it.isNotEmpty() }
+            if (spec.cloudAccountFolder != null) {
+                val acc = account()
+                val rest = if (parts.firstOrNull().equals(spec.cloudAccountFolder, true)) parts.drop(1) else parts
+                rel = (listOf(acc) + rest).joinToString("/")
+            }
+            if (spec.stripFolders > 0) {
+                val acc = account().ifEmpty { throw IOException("The recipe doesn't say which Steam account folder new saves use") }
+                rel = (List(spec.stripFolders) { acc } + rel.split('/').filter { it.isNotEmpty() }).joinToString("/")
+            }
+            val roots = listOf(spec.cloud) + spec.cloudAliases
+            val root = roots.firstOrNull { r ->
+                val prefix = r.replace('\\', '/')
+                listed.any { it.path.replace('\\', '/').startsWith(prefix, ignoreCase = true) }
+            } ?: spec.cloud
+            return root + rel
+        }
+
+        /**
          * Where a cloud file goes, relative to the destination folder: under [spec]'s `cloud` prefix or its
          * `cloudAliases` (null if none matches), or mirrored with its root token as the first folder
          * (`%GameInstall%Saves/a` -> `GameInstall/Saves/a`).
