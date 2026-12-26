@@ -22,6 +22,12 @@ class LaunchSteamActivity : Activity() {
                 Toast.makeText(this, "That shortcut has no Steam app id.", Toast.LENGTH_SHORT).show()
                 return
             }
+            nativePackage(appId)?.let { pkg ->
+                packageManager.getLaunchIntentForPackage(pkg)?.let { launch ->
+                    launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                    if (runCatching { startActivity(launch) }.isSuccess) return
+                }
+            }
             val s = PortHubApp.services
             val recipes = s.recipes.all.filter { appId in it.steamAppIds && it.unavailable == null && it.backup == null }
             val recipe = recipes.firstOrNull { r ->
@@ -61,4 +67,12 @@ class LaunchSteamActivity : Activity() {
     }.getOrNull()
 
     private fun readPath(path: String): String? = runCatching { File(path).readText() }.getOrNull()
+
+    companion object {
+        const val HADES_STEAM_APP = 1145360
+        const val HADES_MOBILE_PACKAGE = "com.hades.port"
+
+        /** A native Android port to use instead of the PortHub runner for this Steam app, when it is installed. */
+        internal fun nativePackage(appId: Int): String? = if (appId == HADES_STEAM_APP) HADES_MOBILE_PACKAGE else null
+    }
 }
